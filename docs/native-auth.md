@@ -95,14 +95,17 @@ four-worker policy and existing provider-effect reconciliation.
 
 ## Packaging and scope
 
-The private packaged `millefeuille._vendor.qualified_gcp_sm` is byte-identical to
+The packaged `millefeuille._vendor.qualified_gcp_sm` derives historically from
 qualified core SHA256
 `e901ce7b29e3ecd0188b9523fa6c74f8323c6ff35bf3273e01d91eab70967e47`.
-Source provenance is recorded in the author delivery. Public native auth uses
-only its `load_allowlist`, `MetadataRestReader` and `materialize` APIs (plus its
-explicit legacy-transition validator). It never calls its script main, protocol,
-gcloud helper, subprocess or workspace source path. Private legacy functions
-remain byte-identical provenance, not a supported native auth route. Standard
+That is historical provenance, not a byte-identity or current-runtime claim.
+The materially changed R2 candidate module has SHA256
+`2f1350ef5eb81f6f83b70e443c997f9d401c0b8cb15ab77540453ee0349aa5de`;
+its current exact bytes are tracked by the source overlay. Public native auth
+uses only its `load_allowlist`, `MetadataRestReader` and `materialize` APIs (plus
+its explicit legacy-transition validator). It never calls its script main,
+protocol, gcloud helper, subprocess or workspace source path. Retained private
+legacy functions are provenance, not a supported native auth route. Standard
 setuptools package discovery includes the module/subpackage in the wheel; no
 external resolver executable must exist at runtime. No new library dependency is
 introduced. The existing native progress emitter reports actual acquisition

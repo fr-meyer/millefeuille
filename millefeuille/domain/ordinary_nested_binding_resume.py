@@ -1,7 +1,8 @@
 """Native closed-first-binding recovery, deriving inputs from genuine retained data.
 
-The one legacy-launch input names an EXISTING immutable launch receipt. It is
-read-only provenance, never executable orchestration or a generated descriptor.
+The legacy-launch input names an EXISTING immutable launch receipt or original
+PREPARED/spec/argv evidence. It is read-only provenance, never executable
+orchestration or a generated descriptor.
 No UUID, source-generation digest or output-count whitelist selects a safe cut.
 """
 
@@ -80,6 +81,130 @@ def _legacy_inputs(args, record, source):
     return d
 
 
+def _prepared_receipt(d, record, source):
+    """In-memory compatibility view, not a claimed historical receipt file."""
+    from millefeuille.domain import ordinary_pre_handoff_prefix as p
+
+    prepared_ref = d["prepared_ref"]
+    parent = Path(prepared_ref["path"]).parent
+    require(
+        prepared_ref == d["qualified_launch_inputs"]
+        and prepared_ref["path"] == str(parent / "PREPARED.json")
+        and d["spec_ref"]["path"] == str(parent / "RUNNER-SPEC.json")
+        and d["launch_argv_ref"]["path"] == str(parent / "LAUNCH-ARGV.json"),
+        "original-prepared-canonical-siblings",
+    )
+    prepared = p._json(prepared_ref)
+    require(
+        type(prepared) is dict
+        and not {
+            "runnerPath",
+            "runnerSha256",
+            "specPath",
+            "observerSha256",
+            "sourcePinsSha256",
+            "nativeArgvSha256",
+        }.intersection(prepared)
+        and prepared.get("checkpointRequired") is True
+        and prepared.get("oldActorsNotReplayed") is True
+        and prepared.get("newNativeActorStarted") is False
+        and prepared.get("noNewCredentialRoute") is True
+        and prepared.get("noNewWriterCapability") is True
+        and prepared.get("sourceDigest") == n.digest(source["source_pins"])
+        and prepared.get("specSha256") == d["spec_ref"]["sha256"]
+        and prepared.get("installedPlanSha256") == record["diagnosis"]["sha256"],
+        "original-prepared-source-spec-plan-links",
+    )
+    spec = p._json(d["spec_ref"])
+    require(type(spec) is dict, "original-spec-object")
+    native = p._json(spec["native_argv_ref"])
+    argv = p._json(d["launch_argv_ref"])
+    require(
+        type(native) is list
+        and native
+        and all(type(value) is str for value in native)
+        and type(argv) is list
+        and argv
+        == [
+            native[0],
+            "-I",
+            "-B",
+            d["runner_ref"]["path"],
+            "--spec",
+            d["spec_ref"]["path"],
+            "--spec-sha256",
+            d["spec_ref"]["sha256"],
+        ],
+        "original-launch-argv-spec-and-runner-crosslinks",
+    )
+    # The common lineage verifier still checks qualified runner/observer bytes,
+    # every physical source pin, real checkpoint/exit/birth and both dead actors.
+    return {
+        "runnerPath": d["runner_ref"]["path"],
+        "runnerSha256": d["runner_ref"]["sha256"],
+        "specPath": d["spec_ref"]["path"],
+        "specSha256": d["spec_ref"]["sha256"],
+        "observerSha256": spec["observer_ref"]["sha256"],
+        "sourcePinsSha256": prepared["sourceDigest"],
+        "nativeArgvSha256": spec["native_argv_ref"]["sha256"],
+    }
+
+
+def _launch_inputs(args, record, source):
+    """Select an existing original form, never search for or write a receipt."""
+    from millefeuille.domain import ordinary_pre_handoff_prefix as p
+    from millefeuille.domain.ordinary_retained import ref
+
+    original = ref(args.recover_stopped_launch)
+    if Path(original["path"]).name != "PREPARED.json":
+        return _legacy_inputs(args, record, source)
+    prepared = p._json(original)
+    require(type(prepared) is dict, "original-prepared-object")
+    # A complete older receipt retains its existing path and verification.
+    if {
+        "runnerPath",
+        "runnerSha256",
+        "specPath",
+        "specSha256",
+        "observerSha256",
+        "sourcePinsSha256",
+    } <= set(prepared):
+        return _legacy_inputs(args, record, source)
+    parent = Path(original["path"]).parent
+    d = {
+        "qualified_launch_inputs": original,
+        "prepared_ref": original,
+        "spec_ref": ref(parent / "RUNNER-SPEC.json"),
+        "launch_argv_ref": ref(parent / "LAUNCH-ARGV.json"),
+    }
+    argv = p._json(d["launch_argv_ref"])
+    require(
+        type(argv) is list
+        and len(argv) == 8
+        and all(type(value) is str for value in argv),
+        "original-launch-argv-shape",
+    )
+    d["runner_ref"] = ref(argv[3])
+    _prepared_receipt(d, record, source)
+    spec = p._json(d["spec_ref"])
+    observer = p._json(spec["observer_argv_ref"])
+    logs = n.safe_path(spec["private_log_directory"])
+    for key, name in [
+        ("launch_intent_ref", "EXECUTION-INTENT.json"),
+        ("birth_ref", "EXECUTION-PROCESS.json"),
+        ("exit_ref", "EXECUTION-EXIT.json"),
+    ]:
+        d[key] = ref(logs / name)
+    d["checkpoint_ref"] = ref(p._flag(observer, "--metadata-checkpoint"))
+    d["trace_ref"] = ref(p._flag(observer, "--trace-output"))
+    require(
+        Path(d["checkpoint_ref"]["path"]).parent == logs
+        and Path(d["trace_ref"]["path"]).parent == logs,
+        "legacy-evidence-canonical-log-root",
+    )
+    return d
+
+
 def prepare_inputs(args):
     """In native root ownership only; never accepts caller-generated pin maps."""
     from millefeuille.domain import parallel_stage_receipts as j
@@ -119,7 +244,11 @@ def _lineage(d, record, recipe, source, root, previous):
     from millefeuille.domain.ordinary_retained import ref
     from millefeuille.domain.ordinary_stopped_terminal import _actor_gone, _digest
 
-    launch = p._json(d["qualified_launch_inputs"])
+    launch = (
+        _prepared_receipt(d, record, source)
+        if "prepared_ref" in d
+        else p._json(d["qualified_launch_inputs"])
+    )
     require(
         d["runner_ref"]["sha256"] == old.RUNNER == launch["runnerSha256"],
         "unchanged-native-launcher",
@@ -441,7 +570,7 @@ def observe(args, library, roots, *, root_owner_fd):
         recipe["execution_source_pins"] == source["source_pins"],
         "historical-recipe-generation",
     )
-    d = _legacy_inputs(args, record, source)
+    d = _launch_inputs(args, record, source)
     stop = _lineage(d, record, recipe, source, root, previous)
     checkpoint = p._json(d["checkpoint_ref"])
     require(

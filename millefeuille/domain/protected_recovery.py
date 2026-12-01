@@ -77,25 +77,72 @@ def _path(value):
 
 
 def _open(path, *, directory=False):
-    """Open every ancestor by fd; no symlink-following or access-time writes."""
+    """Pin ancestors with O_PATH; actual content/entries still use O_NOATIME."""
     path = _path(path)
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NOATIME | os.O_CLOEXEC | os.O_NONBLOCK
-    fd = os.open("/", flags | os.O_DIRECTORY)
+    _require(path != Path("/"), "input-is-filesystem-root")
+    traversal = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_DIRECTORY
+    content = os.O_RDONLY | os.O_NOFOLLOW | os.O_NOATIME | os.O_CLOEXEC | os.O_NONBLOCK
+    opened, names = [], []
+    result = None
+
+    def same(actual, expected):
+        return (
+            _identity(actual) == _identity(expected)
+            and actual.st_atime_ns == expected.st_atime_ns
+        )
+
+    def safe_directory(status):
+        _require(
+            stat.S_ISDIR(status.st_mode)
+            and status.st_uid in (0, os.geteuid())
+            and not status.st_mode & 0o022,
+            "unsafe-input-ancestor",
+        )
+
     try:
+        fd = os.open("/", traversal)
+        root_status = os.fstat(fd)
+        opened.append((fd, root_status))
+        safe_directory(root_status)
         for index, part in enumerate(path.parts[1:]):
             last = index == len(path.parts) - 2
+            before = os.stat(part, dir_fd=fd, follow_symlinks=False)
+            if not last or directory:
+                safe_directory(before)
+            else:
+                _require(
+                    stat.S_ISREG(before.st_mode)
+                    and before.st_nlink == 1
+                    and before.st_uid in (0, os.geteuid())
+                    and not before.st_mode & 0o022,
+                    "unsafe-input-file",
+                )
             next_fd = os.open(
                 part,
-                flags | (os.O_DIRECTORY if directory or not last else 0),
+                (content | (os.O_DIRECTORY if directory else 0)) if last else traversal,
                 dir_fd=fd,
             )
-            os.close(fd)
+            opened.append((next_fd, before))
+            names.append((fd, part, before))
+            _require(same(os.fstat(next_fd), before), "input-entry-replaced")
             fd = next_fd
-        result, fd = fd, None
+        for parent, name, before in names:
+            _require(
+                same(os.stat(name, dir_fd=parent, follow_symlinks=False), before),
+                "input-ancestor-binding-changed",
+            )
+        _require(
+            same(os.stat("/", follow_symlinks=False), root_status),
+            "input-root-changed",
+        )
+        for descriptor, before in opened:
+            _require(same(os.fstat(descriptor), before), "input-open-custody-changed")
+        result = fd
         return result
     finally:
-        if fd is not None:
-            os.close(fd)
+        for descriptor, _ in reversed(opened):
+            if descriptor != result:
+                os.close(descriptor)
 
 
 def _read_fd(fd, *, private=False, limit=_MAX_BYTES):

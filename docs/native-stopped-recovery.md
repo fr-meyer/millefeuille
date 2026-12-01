@@ -1,6 +1,6 @@
 # Native recovery of a stopped, committed first binding
 
-`process` can import an **already-existing** qualified legacy launch receipt for a stopped continuation whose own diagnosis contains a materialized native terminal closure. The launch receipt and its linked checkpoint/exit are read-only historical provenance. Millefeuille never executes their runner, observer or argv.
+`process` can import an **already-existing** qualified legacy launch receipt, or the original `PREPARED.json` form described below, for a stopped continuation whose own diagnosis contains a materialized native terminal closure. These originals and their linked checkpoint/exit are read-only historical provenance. Millefeuille never executes their runner, observer or argv.
 
 This is a bounded compatibility route, not a general retry engine. It admits exactly one genuinely committed completed-preserved binding, authentic released-lock stop, absent original actor/launcher, unchanged prior custody and no unexplained later output. It does not accept a UUID, source digest or file count as proof of safety.
 
@@ -22,7 +22,7 @@ millefeuille process \
   --pdf-readmission-plan '<original-approved-plan>' \
   --pdf-readmission-plan-sha256 '<original-approved-plan-sha256>' \
   --protected-recovery-source '<qualified-private-historical-adapter-source>' \
-  --recover-stopped-launch '<existing-qualified-launch-receipt>' \
+  --recover-stopped-launch '<existing-PREPARED.json-or-qualified-launch-receipt>' \
   --recover-source '<complete-immutable-stopped-generation-source>' \
   --recovery-plan-dir '<existing-private-outside-output-plan-directory>' \
   --live --writeback
@@ -48,7 +48,17 @@ This patch does not implement or replace authentication. In the composed native-
 
 The existing legacy launch receipt must link the original immutable runner/spec/argv, complete package manifest, trace, committed checkpoint and genuine exit/birth records in their canonical existing log directory. The compatibility importer verifies their byte references, the already-qualified observer/runner source, boot/PID/start identity, native COMMITTED/finally stop, requested-signals empty and launch/source/recipe/record relationships. No new assistant-produced custody descriptor is required or accepted.
 
-There is deliberately **no heuristic search for a missing original launch receipt**. R21 did not persist a native backlink to it, so its existing location is a one-time explicit historical input. Missing or changed original evidence fails closed; manufacturing a replacement receipt is not recovery.
+### Original PREPARED/spec/launch-argv form
+
+For the genuine R21 preparation format, pass the **original `PREPARED.json`** to `--recover-stopped-launch`. Native code reads its canonical existing siblings `RUNNER-SPEC.json` and `LAUNCH-ARGV.json`. The latter must be exactly the original interpreter, `-I -B`, qualified runner, `--spec` path and `--spec-sha256` digest. PREPARED's source/spec/installed-plan digests must agree with the complete authenticated historical source, actual spec and retained diagnosis; its checkpoint/no-replay/no-new-route/no-new-writer fields must retain their original values. Preparation booleans are not execution authority or proof of physical preservation.
+
+The spec links the original native/observer argv and complete package manifest, and the existing log directory links genuine intent, birth, exit, trace and committed checkpoint. Both actor identities must be absent under the same boot. All existing source, COMMITTED/finally, lock cleanup, no requested signals, no retry and physical closed-cut checks still run. Missing, changed, conflicting or unsupported evidence blocks with no replay. No digest, UUID or census-count whitelist selects this form.
+
+An in-memory compatibility view supplies the common verifier's values; **no historical qualified-receipt file is claimed to have existed or written now**. The retained plan pins PREPARED, launch argv, runner/spec and the linked original evidence. Later closure readback reauthenticates those same originals. The older qualified-receipt route is unchanged.
+
+There is deliberately **no heuristic search for a missing original launch receipt**. R21 did not persist a native backlink; the existing PREPARED or older receipt location is a one-time explicit historical input. Missing originals must not be replaced by an assistant-generated receipt or custody descriptor. No external observer/checkpoint/continue process is required for the new native invocation.
+
+Protected historical-source acquisition pins ancestors with non-reading Linux `O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC` descriptors. Root-owned ancestors therefore need no `O_NOATIME` privilege. Every ancestor remains root/process-owned and non-writable by group/other, with descriptor and named-entry identities rechecked. Actual package enumeration and file reads retain `O_RDONLY|O_NOATIME|O_NOFOLLOW`, ownership/mode/identity checks and bounded reads. There is no EPERM fallback, privilege grant or access-time-mutating read.
 
 ## Preserved contract and limits
 
