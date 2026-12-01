@@ -1,8 +1,9 @@
 """20 GiB floor plus bounded admitted worker/revision headroom."""
 
 import os
-import shutil
 from pathlib import Path
+import shutil
+
 from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.pipeline_guards import check_pause, create_pause
 

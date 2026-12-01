@@ -5,23 +5,23 @@ Authenticate all physical facts anew under the actual native root lock.
 The unchanged native reconcile/begin may create one new child only.
 """
 
-from millefeuille.domain.protected_recovery import protected_value
-from pathlib import Path
-import copy
 from collections import Counter
+import copy
+from pathlib import Path
 import stat
 
-from millefeuille.domain import standalone_writeback as n
-from millefeuille.domain import ordinary_mixed_resume as mixed
 from millefeuille.domain import ordinary_bootstrap_resume as boot
+from millefeuille.domain import ordinary_mixed_resume as mixed
+from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.ordinary_continue import (
+    _native_entries,
     census,
     json_reference,
-    _native_entries,
 )
-from millefeuille.domain.ordinary_retained import ref, pin, pin_directory
+from millefeuille.domain.ordinary_retained import pin, pin_directory, ref
+from millefeuille.domain.parallel_stage_receipts import _root_owned, checked
 from millefeuille.domain.postrun_reuse import _ref as state_ref
-from millefeuille.domain.parallel_stage_receipts import checked, _root_owned
+from millefeuille.domain.protected_recovery import protected_value
 
 # The exact failed7e70 source passes a wire pair to a FULL-custody pin reader
 # before producer mint. Recipe presence alone is never sufficient:
@@ -577,15 +577,15 @@ def _13e6_ancestry(
 
 def observe(args, library, roots):
     """Must be called by the REAL ordinary CLI under its kernel root lock."""
+    from millefeuille.domain.deferred_final import source_pins
     from millefeuille.domain.ordinary_batch import (
+        native_pdf_inputs,
         operator_config,
         runtime_config,
         selection_bounds,
-        native_pdf_inputs,
     )
-    from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.pipeline_guards import check_pause, marker_identity
     from millefeuille.domain.tag_selection import _validate_frozen_selection
-    from millefeuille.domain.pipeline_guards import marker_identity, check_pause
 
     n.require(getattr(args, "resume_recipe_before_metadata", None) is True)
     n.require(
@@ -905,8 +905,8 @@ def observe(args, library, roots):
     )
     # The actual full current guard tuple was independently observed at this
     # exact failure; do NOT ref()/repin any consumed historical baseline here.
-    from millefeuille.domain.parallel_stage_receipts import producer_input_preflight
     from millefeuille.domain.ordinary_batch import adopted_custody
+    from millefeuille.domain.parallel_stage_receipts import producer_input_preflight
 
     custody, entered = adopted_custody(adopted)
     custody.enable_parallel()  # stable-snapshot reads only, not an effect capability

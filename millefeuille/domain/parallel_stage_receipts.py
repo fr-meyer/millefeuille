@@ -1,11 +1,17 @@
 """Append-only, typed native stage custody; never historical producer adoption."""
 
-from pathlib import Path
+from contextlib import contextmanager
+from contextvars import ContextVar
+import fcntl
+import math
 import os
+from pathlib import Path
+import threading
+import time
 
 from millefeuille.domain import standalone_writeback as n
-from millefeuille.domain.postrun_reuse import _ref, read_role
 from millefeuille.domain.pipeline_receipts import save
+from millefeuille.domain.postrun_reuse import _ref, read_role
 
 RECIPE = "parallel-eventual-taxonomy/v1"
 SCHEMA = "millefeuille-parallel-native-stage/v1"
@@ -77,7 +83,9 @@ def recipe(
     keys = [row["item_key"] for row in rows]
     n.require(len(keys) == len(set(keys)) and set(keys) <= set(intent["keys"]))
     selected_rows = {row["item_key"]: row for row in selected["candidates"]}
-    n.require(all(selected_rows[key] == row for key, row in zip(keys, rows)))
+    n.require(
+        all(selected_rows[key] == row for key, row in zip(keys, rows, strict=False))
+    )
     n.require(
         intent["selection"] == selection and config["max_revision_rounds"] in (0, 1)
     )
@@ -341,7 +349,7 @@ def verify_binding(reference):
                 continue
             # Only a genuine native07/08 transition can explain absence. No
             # current absent-file ref is substituted for the original PDF pin.
-            from millefeuille.domain.ordinary_retained import _pin_owned, pin, ref
+            from millefeuille.domain.ordinary_retained import _pin_owned
 
             witnessed = False
             for producer in tuple(_PRODUCERS.values()):
@@ -505,8 +513,9 @@ def begin(
 
 
 def native_files(root):
-    from millefeuille.domain.ordinary_continue import _native_entries
     import stat
+
+    from millefeuille.domain.ordinary_continue import _native_entries
 
     root = n.safe_path(root)
     result = {}
@@ -783,11 +792,6 @@ def checkpoint(science_reference, row, config, producer_source):
 # Native authorities are opaque live producers, never permission dictionaries or
 # caller-supplied validators. Durable proofs remain factual records after exit;
 # a crashed actor cannot reacquire its unfinished stage by loading its JSON.
-from contextlib import contextmanager
-import threading
-import time
-import math
-import fcntl
 
 _PRODUCER_MINT = object()
 _PRODUCERS = {}
@@ -924,8 +928,8 @@ def producer_input_preflight(
     historical_binding_reference=None,
 ):
     """REAL readonly open_producer inputs; NO NativeProducer/actor/registry mint."""
-    from millefeuille.domain.ordinary_retained import Custody, validate
     from millefeuille.domain import deferred_final as final
+    from millefeuille.domain.ordinary_retained import Custody, validate
 
     n.require(type(custody) is Custody and custody.parallel and type(entered) is set)
     guard_wire, value = guard_reference_contract(guard_custody_reference)
@@ -958,11 +962,11 @@ def producer_input_preflight(
             )  # original active current-generation path
         else:
             # READONLY authentic completed-binding evidence, never a producer mint.
-            from millefeuille.domain.retained_native_metadata import binding_metadata
             from millefeuille.domain.ordinary_stopped_terminal import (
-                materialized_binding_plan,
                 _read,
+                materialized_binding_plan,
             )
+            from millefeuille.domain.retained_native_metadata import binding_metadata
 
             historical = checked(historical_binding_reference)
             run = n.safe_path(historical["run_dir"])
@@ -1048,8 +1052,8 @@ def close_producer(producer):
 
 
 def _live_producer(producer):
-    from millefeuille.domain.ordinary_retained import pin
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.ordinary_retained import pin
 
     n.require(type(producer) is NativeProducer and not producer.closed)
     with _PRODUCER_LOCK:
@@ -1064,8 +1068,8 @@ def _live_producer(producer):
 
 def _effect_record(reference):
     """Authenticate immutable proof ancestry without granting live authority."""
-    from millefeuille.domain.ordinary_retained import pin
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.ordinary_retained import pin
 
     value = checked(reference)
     if value.get("schema") == "millefeuille-native-epoch-task-proof/v1":
@@ -1314,8 +1318,8 @@ def claim_stage(
 
 def verify_item_effect_scope(proof_path, proof_sha256):
     """Fixed read-only native verifier, never an injected authority callback."""
-    from millefeuille.domain.pipeline_guards import check_pause
     from millefeuille.domain.ordinary_retained import validate
+    from millefeuille.domain.pipeline_guards import check_pause
 
     reference = {"path": str(n.safe_path(proof_path)), "sha256": proof_sha256}
     candidate = checked(reference)
@@ -1554,7 +1558,7 @@ def verify_taxonomy_epoch_custody(proof):
         == {"path": record["guard"]["path"], "sha256": record["guard"]["sha256"]}
     )
     n.require(proof["fence"] == record["fence"])
-    binding = verify_binding(record["binding"])
+    _retained_binding = verify_binding(record["binding"])
     n.require(proof["reservation"] == ref(Path(facts["paper"]) / "reservation.json"))
     n.require(proof["old_pointer"] == prepared["old_pointer"])
     n.require(
@@ -1835,7 +1839,7 @@ def _verify_intake_effect_scope(reference):
 def verify_final_selector(epoch_reference):
     """Exact typed final selector, no alternate/orphan epoch acceptance."""
     from millefeuille.domain import final_classification as classifier
-    from millefeuille.domain.ordinary_retained import ref, pin
+    from millefeuille.domain.ordinary_retained import pin, ref
 
     epoch = classifier._epoch_document(epoch_reference)
     n.require(epoch["kind"] == "final")
@@ -2263,8 +2267,6 @@ def _verify_stage_evidence(value):
     return True
 
 
-from contextvars import ContextVar
-
 _VERIFY_CACHE = ContextVar("native_stage_verification_cache", default=None)
 
 
@@ -2571,8 +2573,8 @@ def pdf_admission_input_preflight(guard, plan_reference):
     Historical public reports keep their role; result/guard stay private wire;
     established baseline stays its original authenticated FULL custody ref.
     """
-    from millefeuille.domain.pdf_refusal_readmission import admission_report_inputs
     from millefeuille.domain.native_epoch_contracts import pinned_wire
+    from millefeuille.domain.pdf_refusal_readmission import admission_report_inputs
 
     proposed = checked(plan_reference)
     reports = admission_report_inputs(proposed)
@@ -2610,12 +2612,12 @@ def pdf_readmission_claim(producer, plan_reference, key):
     from millefeuille.domain.ordinary_stopped_terminal import historical_reader_context
 
     with historical_reader_context(producer.value):
-        from millefeuille.domain.pipeline_guards import Lane
         from millefeuille.domain.pdf_refusal_readmission import (
+            begin_admission,
             eligibility,
             plan,
-            begin_admission,
         )
+        from millefeuille.domain.pipeline_guards import Lane
 
         _live_producer(producer)
         proposed = checked(plan_reference)
@@ -3028,9 +3030,13 @@ def _kernel_lock_owned(path, fd):
     identity = os.fstat(fd)
     expected = n.safe_path(path).stat(follow_symlinks=False)
     n.require((identity.st_dev, identity.st_ino) == (expected.st_dev, expected.st_ino))
-    device = "{:02x}:{:02x}:{}".format(
-        os.major(identity.st_dev), os.minor(identity.st_dev), identity.st_ino
+    _lock_major, _lock_minor, _lock_inode = (
+        os.major(identity.st_dev),
+        os.minor(identity.st_dev),
+        identity.st_ino,
     )
+
+    device = f"{_lock_major:02x}:{_lock_minor:02x}:{_lock_inode}"
     for line in Path("/proc/locks").read_text().splitlines():
         fields = line.split()
         if (
@@ -3046,8 +3052,8 @@ def _kernel_lock_owned(path, fd):
 
 def verify_native_epoch_final_pass(proof_path, proof_sha256):
     """Exact retired scientific checkpoint NEW final-pass scope, not replay."""
-    from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
     from millefeuille.domain import final_classification as c
+    from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
 
     reference = {"path": proof_path, "sha256": proof_sha256}
     facts = verify_item_effect_scope(proof_path, proof_sha256)
@@ -3150,8 +3156,8 @@ class NativeMetadataAuthority:
 
 
 def _metadata_caller(frame):
-    from millefeuille.domain.parallel_native_stages import NativeStageDriver
     from millefeuille.domain.parallel_native_coordinator import NativeCoordinator
+    from millefeuille.domain.parallel_native_stages import NativeStageDriver
 
     functions = (
         bind,
@@ -3395,7 +3401,7 @@ def _metadata_transaction(producer, kind, key, records, *, subject=None):
     n.require(kind in ("bind", "seed", "claim", "epoch-task", "admission"))
     n.require(key in checked(producer.recipe)["admitted_keys"])
     subject = n.parse(n.canonical(subject or {}))
-    events = Path(value["events"])
+    _retained_events = Path(value["events"])
     config = value["config"]
     paper = Path(config["output_dir"]) / ("user-" + config["library_id"] + "-" + key)
     run = root = None
@@ -3586,6 +3592,7 @@ def verify_native_metadata_authority(authority, *, phase="before"):
         'uthority.'
     )
     import stat
+
     from millefeuille.domain.deferred_final import source_pins
 
     n.require(

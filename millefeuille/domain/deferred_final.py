@@ -1,11 +1,10 @@
 """Strict science-ready seals and ordinary exactly-once finalization."""
 
-from millefeuille.domain.protected_recovery import protected_value
-
 from pathlib import Path
 
 from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.decisions_classification import load, require, safe_path
+from millefeuille.domain.protected_recovery import protected_value
 from millefeuille.domain.standalone_writeback import save_new as _save
 
 RECEIPT = "05-science-ready-not-final.json"
@@ -19,9 +18,9 @@ def _sha(path):
 
 def _science_evidence(run, *, completed_reader_pins=None):
     from millefeuille.domain.native_readmission_paths import (
-        stage_root,
         analysis_root,
         stage_path,
+        stage_root,
     )
 
     work = stage_root(run)
@@ -308,6 +307,7 @@ def _classify_candidate(
     attempt identity and source provenance, and never overwrite a prior attempt.
     """
     import asyncio
+
     from millefeuille.domain.clean_final import execute, prepare
     from millefeuille.domain.final_durability import sync
     from millefeuille.domain.paper_intake import (
@@ -373,7 +373,6 @@ def finalize(
     The caller owns the normal invocation credential scope. Old receipts can be
     inspected, never silently upgraded into current ordinary execution grants.
     """
-    from millefeuille.domain.final_durability import sync
     import os
 
     from millefeuille.cli.standalone import (
@@ -381,6 +380,7 @@ def finalize(
         writeback_preflight,
     )
     from millefeuille.domain.deferred_execution import retention_preflight
+    from millefeuille.domain.final_durability import sync
     from millefeuille.domain.pipeline_guards import Lane, check_pause
     from millefeuille.domain.request_recovery import _normal_stage_scope, _root
 
@@ -1883,6 +1883,8 @@ def r36_classified_history(run, *, current=False, boundary=False):
     from millefeuille.domain.clean_final import (
         directory,
         prepare,
+    )
+    from millefeuille.domain.clean_final import (
         verify as verify_final,
     )
     from millefeuille.domain.ordinary_retained import directory_ref, pin, ref
@@ -2227,7 +2229,7 @@ def verify_existing_completed_pair(
     initial = [_terminal_reference(ref) for ref in references]
     checked = []
     keys = set()
-    for reference, (original, identity) in zip(references, initial):
+    for reference, (original, identity) in zip(references, initial, strict=False):
         value = verify_completed(reference, completed_reader_pins=pins)
         n.require(value == original)
         binding = value["binding"]

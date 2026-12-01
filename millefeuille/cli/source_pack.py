@@ -31,13 +31,14 @@ def run_source_pack_cli(
     args = parser.parse_args(raw_args)
 
     if args.command == "pdf-plan":
-        from pathlib import Path
         import os
+        from pathlib import Path
+
         from millefeuille.domain.pdf_chunks import (
-            read_original,
-            plan_pdf,
-            encode,
             PDFChunkError,
+            encode,
+            plan_pdf,
+            read_original,
         )
 
         try:

@@ -472,8 +472,8 @@ def begin(context, child, deadline, fences, *, baseline_lease=None):
     terminal_observation = context.get("_native_terminal_observation")
     if terminal_observation is not None:
         from millefeuille.domain.ordinary_stopped_terminal import (
-            revalidate,
             materialize,
+            revalidate,
         )
 
         revalidate(terminal_observation)

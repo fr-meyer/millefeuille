@@ -257,6 +257,7 @@ def preserve_prior_final_membership(items, checkpoints):
     stage, old actor, OCR, science, publication or approval is replayed here.
     """
     import copy
+
     from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
 
     result = copy.deepcopy(items)
@@ -867,7 +868,7 @@ def coordinate(
         n.require(len(row_map) == len(rows))
         stage_execution_pins = source_pins()
         stage_items = {}
-        sequence = {key: 0 for key in row_map}
+        sequence = dict.fromkeys(row_map, 0)
 
         def inspect(row, reference, phase):
             # The dependency's native reader MUST authenticate real immutable

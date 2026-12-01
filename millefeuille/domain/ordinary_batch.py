@@ -31,10 +31,10 @@ def verify_reported_publications(items, continuation):
             continue
         checkpoint = checkpoints.get(item["item_key"])
         if item.get("native_stage_receipt") is not None:
-            from millefeuille.domain.parallel_stage_receipts import verify
             from millefeuille.domain.parallel_native_stages import (
                 verify_native_readback,
             )
+            from millefeuille.domain.parallel_stage_receipts import verify
 
             receipt = verify(item["native_stage_receipt"])
             n.require(
@@ -76,8 +76,8 @@ def validate_options(args):
     n.require(not getattr(args, "legacy_analysis_only", False))
     n.require(not getattr(args, "defer_final", False))
     from millefeuille.cli.batch_process import (
-        terminal_readonly_plan_request,
         pre_handoff_denial_request,
+        terminal_readonly_plan_request,
     )
 
     if any(
@@ -399,6 +399,7 @@ def _native_lock_custody(info):
 
 def native_root_lock_identity(fd, root):
     import stat
+
     from millefeuille.domain.parallel_stage_receipts import _actor
 
     n.require(type(fd) is int and fd in _NATIVE_ROOT_LOCKS)
@@ -553,11 +554,13 @@ def execute(args):
         root = n.safe_path(args.output_dir)
         n.require((root / "parallel-stage-owner.lock").is_file())
         with root_lock(root, create=False) as root_owner_fd:
+            from millefeuille.cli.batch_process import terminal_readonly_plan_request
             from millefeuille.domain.ordinary_stopped_terminal import (
-                terminal_plan_candidate,
                 plan as terminal_plan,
             )
-            from millefeuille.cli.batch_process import terminal_readonly_plan_request
+            from millefeuille.domain.ordinary_stopped_terminal import (
+                terminal_plan_candidate,
+            )
 
             if terminal_readonly_plan_request(args):
                 n.require(
@@ -643,10 +646,10 @@ def execute(args):
                     )
                 )
             if getattr(args, "resume_metadata_only", False) or nested.candidate(args):
+                from millefeuille.domain.ordinary_metadata_resume import normalize_stop
                 from millefeuille.domain.retained_native_metadata import (
                     historical_sources,
                 )
-                from millefeuille.domain.ordinary_metadata_resume import normalize_stop
 
                 recovery = continuation["mixed_plan"]["metadata_only_recovery"]
                 if recovery["schema"] not in (
@@ -959,13 +962,9 @@ def execute_selected(
     config["invocation_intent"] = intent_ref
     config["selection_ref"] = selection_ref
     from millefeuille.domain.ordinary_retained import (
-        Custody,
-        publishing,
-        retiring,
-    )
-    from millefeuille.domain.ordinary_retained import (
         capture as capture_guard,
     )
+    from millefeuille.domain.ordinary_retained import publishing, retiring
     from millefeuille.domain.ordinary_retained import (
         validate as settle_custody,
     )
@@ -1168,14 +1167,13 @@ def execute_selected(
 
         final_record = _ref(invocation / continuation["record_name"])
     try:
-        from millefeuille.domain.parallel_stage_receipts import (
-            recipe,
-            open_producer,
-            close_producer,
-            checked,
-        )
-        from millefeuille.domain.parallel_native_stages import NativeStageDriver
         from millefeuille.domain.parallel_native_coordinator import NativeCoordinator
+        from millefeuille.domain.parallel_native_stages import NativeStageDriver
+        from millefeuille.domain.parallel_stage_receipts import (
+            close_producer,
+            open_producer,
+            recipe,
+        )
 
         checkpoints = (
             {} if continuation is None else continuation.get("final_checkpoint", {})

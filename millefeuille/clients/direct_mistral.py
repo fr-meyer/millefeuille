@@ -13,7 +13,7 @@ import math
 import os
 from pathlib import Path
 import re
-import stat
+import stat as stat
 import time
 
 from millefeuille.credentials import credential_value
@@ -166,7 +166,7 @@ def _extract_single(
         raise DirectOCRError("MISTRAL_API_KEY is required for explicit direct OCR")
     source = Path(pdf_path)
     if _prepared is None:
-        from millefeuille.domain.pdf_chunks import read_original, PDFChunkError
+        from millefeuille.domain.pdf_chunks import PDFChunkError, read_original
 
         try:
             data = read_original(source, max_input_bytes)
@@ -454,11 +454,11 @@ def extract_pdf(
     It never retries an unknown upload, OCR, cleanup or incomplete checkpoint.
     """
     from millefeuille.domain.pdf_chunks import (
-        PDFChunkError,
         ORIGINAL_MAX_BYTES,
+        PDFChunkError,
+        extract_chunked,
         plan_pdf,
         read_original,
-        extract_chunked,
     )
 
     if (

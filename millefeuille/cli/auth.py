@@ -4,16 +4,16 @@ import argparse
 import json
 from pathlib import Path
 
-from millefeuille.credentials import CredentialError
 from millefeuille.credential_provisioning import load_config, refresh, status
+from millefeuille.credentials import CredentialError
 
 
 def run(argv):
     parser = argparse.ArgumentParser(
         prog="millefeuille auth",
         description=(
-            'Inspect generation metadata without secret reads, or expli'
-            'citly refresh through configured metadata-rest.'
+            "Inspect generation metadata without secret reads, or expli"
+            "citly refresh through configured metadata-rest."
         ),
     )
     commands = parser.add_subparsers(dest="operation", required=True)
@@ -34,8 +34,8 @@ def run(argv):
         "--legacy-transition",
         type=Path,
         help=(
-            'Explicit previously approved protected transition; never a'
-            'pplied automatically'
+            "Explicit previously approved protected transition; never a"
+            "pplied automatically"
         ),
     )
     args = parser.parse_args(argv)
@@ -70,8 +70,8 @@ def run(argv):
         code = "CREDENTIAL_AUTH_UNAVAILABLE"
     action = (
         (
-            'Correct the protected native config or runtime installatio'
-            'n; only the configured metadata-rest route is supported.'
+            "Correct the protected native config or runtime installatio"
+            "n; only the configured metadata-rest route is supported."
         )
         if code
         in {
@@ -80,9 +80,9 @@ def run(argv):
             "CREDENTIAL_GENERATION_UNSAFE",
         }
         else (
-            'Use native auth refresh with the same protected config out'
-            'side an active projection; reconcile native failures befor'
-            'e resuming.'
+            "Use native auth refresh with the same protected config out"
+            "side an active projection; reconcile native failures befor"
+            "e resuming."
         )
     )
     print(

@@ -1,12 +1,13 @@
 """Deny-only retention/custody checks; never renew or recapture old evidence."""
 
-from contextlib import contextmanager
 import ast
+from contextlib import contextmanager
+from contextvars import ContextVar
 import copy
 import hashlib
 import os
-import re
 from pathlib import Path
+import re
 import stat
 import threading
 
@@ -1157,7 +1158,7 @@ def _pin_owned(custody, key, record):
     # Re-pin the immutable registered authority after a possible unlink race.
     n.require(custody.retirements.get(key) == transition)
     pin(transition)
-    from millefeuille.domain.standalone_retention import _receipt, _pdf_paths
+    from millefeuille.domain.standalone_retention import _pdf_paths, _receipt
 
     run = n.safe_path(value["run_dir"])
     paths = {str(p) for p in _pdf_paths(run)}
@@ -1200,12 +1201,12 @@ def retiring(value, custody, entered, key, run):
 
 @contextmanager
 def _retiring_parallel(value, custody, entered, key, run):
+    from millefeuille.domain.deferred_final import source_pins
     from millefeuille.domain.parallel_item_scope import require_current
     from millefeuille.domain.standalone_retention import (
         _pdf_paths,
         validate_completed_retention,
     )
-    from millefeuille.domain.deferred_final import source_pins
 
     run = n.safe_path(run)
     facts = dict(require_current(run, role="retention"))
@@ -1233,7 +1234,7 @@ def _retiring_parallel(value, custody, entered, key, run):
     owner = _native_retention_owner(facts["proof"]) if typed else None
     if owner:
         n.require(owner["item_key"] == key and owner["run_dir"] == str(run))
-        native = n.load(owner["native_binding"]["path"])
+        _retained_native = n.load(owner["native_binding"]["path"])
         started = n.load(facts["ownership"]["path"])
         n.require(started["binding"] == owner["native_binding"])
         n.require(started["predecessor"] == owner["canonical_refs"][0])
@@ -1619,7 +1620,7 @@ def _pin_initializing_paper(value, custody, row, paper):
     from millefeuille.domain.ordinary_continue import _native_entries as entries
 
     _producer_directory(paper)
-    for path, status in entries(paper):
+    for path, _retained_status in entries(paper):
         actual = paper / path
         if path == "reservation.json":
             _producer_file(actual)
@@ -2031,7 +2032,6 @@ def publishing_retirement_intent(value, custody, entered, key, path):
 
 
 # R4 native metadata bootstrap is distinct from any item/provider capability.
-from contextvars import ContextVar
 
 _METADATA_ACTIVE = ContextVar("native_custody_metadata_active", default=False)
 
@@ -2678,11 +2678,11 @@ def register_native_pdf_readmission(
     value, custody, entered, key, context_reference, admission_reference
 ):
     """Register a genuine newly adjudicated suffix; never unfreeze history."""
-    from millefeuille.domain.parallel_stage_receipts import (
-        verify_pdf_readmission_context,
-        verify_pdf_readmission_adjudication,
-    )
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.parallel_stage_receipts import (
+        verify_pdf_readmission_adjudication,
+        verify_pdf_readmission_context,
+    )
 
     n.require(custody.parallel and key in entered and key in custody.frozen)
     n.require(not native_metadata_active() and key not in custody.metadata_pending)

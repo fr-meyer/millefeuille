@@ -17,9 +17,8 @@ import uuid
 import httpx
 
 from millefeuille.credentials import credential_value
-from millefeuille.domain.writeback_http import _identity, _pairs, _project
-
 from millefeuille.domain.pdf_chunks import ORIGINAL_MAX_BYTES
+from millefeuille.domain.writeback_http import _identity, _pairs, _project
 
 PDF_CAP = ORIGINAL_MAX_BYTES
 JSON_CAP = 1_000_000

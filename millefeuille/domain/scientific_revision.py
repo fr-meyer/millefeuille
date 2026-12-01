@@ -1,9 +1,8 @@
+from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.completed_ocr import review_paths as completed_ocr_paths
 from millefeuille.domain.pipeline_receipts import save as save_artifact
 
 """Immutable candidate references. Revision zero keeps every legacy path."""
-
-from millefeuille.domain import standalone_writeback as n
 
 
 def correct(run, revision, parent_revision, outcome, *, store=None):
@@ -79,7 +78,7 @@ def correct(run, revision, parent_revision, outcome, *, store=None):
     }
     request["request_id"] = digest(canonical(request))
     n.require(len(canonical(request)) <= 2 * 1024 * 1024)
-    from millefeuille.domain.pipeline_receipts import reserve_request, dispatch_reserved
+    from millefeuille.domain.pipeline_receipts import dispatch_reserved, reserve_request
 
     request_path = root / "correction-request.json"
     response_path = root / "correction-response.json"

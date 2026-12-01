@@ -1,20 +1,22 @@
 """Explicit first-binding-only cold handoff, never automatic stage retry."""
 
-from millefeuille.domain.protected_recovery import protected_value
-from pathlib import Path
 from collections import Counter
 import copy
+from pathlib import Path
 import re
-from millefeuille.domain import standalone_writeback as n
+
 from millefeuille.domain import ordinary_mixed_resume as mixed
-from millefeuille.domain.ordinary_continue import census, json_reference
-from millefeuille.domain.ordinary_retained import ref, pin, pin_directory
-from millefeuille.domain.postrun_reuse import _ref
+from millefeuille.domain import standalone_writeback as n
+from millefeuille.domain.ordinary_continue import census
+from millefeuille.domain.ordinary_continue import json_reference as json_reference
+from millefeuille.domain.ordinary_retained import pin, pin_directory, ref
 from millefeuille.domain.pipeline_guards import marker_identity
+from millefeuille.domain.postrun_reuse import _ref
+from millefeuille.domain.protected_recovery import protected_value
 from millefeuille.domain.retained_native_metadata import (
-    qualify_source,
-    historical_sources,
     binding_metadata,
+    historical_sources,
+    qualify_source,
 )
 
 MODE = "millefeuille-native-metadata-only-interrupted-handoff/v1"
@@ -392,28 +394,26 @@ def require_metadata_only_terminal_boundary(previous):
     )
     if rich:
         raise n.WritebackError(
-
-                "TERMINAL_NATIVE_CLAIM_RECOVERY_UNQUALIFIED: metadata-only "
-                "prefix mode cannot consume stopped intake/admission claims"
-                "; require exact native terminal guard/result/claim/effects"
-                " and closed census with all old and new UNKNOWN holds pres"
-                "erved; no replay, repin or observer authority"
-
+            "TERMINAL_NATIVE_CLAIM_RECOVERY_UNQUALIFIED: metadata-only "
+            "prefix mode cannot consume stopped intake/admission claims"
+            "; require exact native terminal guard/result/claim/effects"
+            " and closed census with all old and new UNKNOWN holds pres"
+            "erved; no replay, repin or observer authority"
         )
 
 
 def observe(args, library, roots):
     """SAME complete native authentication for readonly plan and live reconcile."""
-    from millefeuille.domain.parallel_stage_receipts import checked, _root_owned
+    from millefeuille.domain.deferred_final import source_pins
     from millefeuille.domain.ordinary_batch import (
+        native_pdf_inputs,
         operator_config,
         runtime_config,
         selection_bounds,
-        native_pdf_inputs,
     )
+    from millefeuille.domain.ordinary_recipe_resume import _handoff, _record
+    from millefeuille.domain.parallel_stage_receipts import _root_owned, checked
     from millefeuille.domain.tag_selection import _validate_frozen_selection
-    from millefeuille.domain.deferred_final import source_pins
-    from millefeuille.domain.ordinary_recipe_resume import _record, _handoff
 
     n.require(getattr(args, "resume_metadata_only", False) is True)
     n.require(not getattr(args, "resume_recipe_before_metadata", False))
@@ -788,11 +788,11 @@ def observe(args, library, roots):
             )
             n.require(start == item["previous_start"] and end == item["previous_end"])
             adopted[key] = {**item, "files": files, "directories": dirs}
+        from millefeuille.domain.ordinary_batch import adopted_custody
         from millefeuille.domain.parallel_stage_receipts import (
             historical_binding_preflight,
             producer_input_preflight,
         )
-        from millefeuille.domain.ordinary_batch import adopted_custody
 
         science = historical_binding_preflight(
             rows, checkpoints, args.resume_producer_source
@@ -923,9 +923,9 @@ def normalize_stop(context):
 
     Partial journals are held. No auto-replay, no historical PAUSE restoration.
     """
+    from millefeuille.domain.final_durability import sync
     from millefeuille.domain.parallel_stage_receipts import _root_owned
     from millefeuille.domain.pipeline_guards import create_pause, marker_identity
-    from millefeuille.domain.final_durability import sync
 
     plan = context["mixed_plan"]
     recovery = plan["metadata_only_recovery"]

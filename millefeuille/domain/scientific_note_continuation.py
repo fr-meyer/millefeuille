@@ -4,8 +4,8 @@ from millefeuille.domain import standalone_writeback as n
 
 
 def _paths(run, revision):
-    from millefeuille.domain.scientific_revision import note_directory
     from millefeuille.domain.request_recovery import chosen_paths
+    from millefeuille.domain.scientific_revision import note_directory
 
     dest = note_directory(run, revision)
     request, response = chosen_paths(dest / "review-request.json")
@@ -140,11 +140,11 @@ def status(run, store, *, revision=0):
 
 def command(args):
     """One explicit invocation, existing native review fence/cache, bounded output."""
-    from millefeuille.credentials import CredentialError, command_credential_scope
     from millefeuille.clients.direct_generation import (
         DirectGenerationError,
         safe_diagnostic,
     )
+    from millefeuille.credentials import CredentialError, command_credential_scope
     from millefeuille.domain.independent_review import ScientificUnresolved
 
     try:

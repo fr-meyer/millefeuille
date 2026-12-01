@@ -1,6 +1,7 @@
 """Authenticated isolated suffix of the original paper/run, not a second queue."""
 
 from pathlib import Path
+
 from millefeuille.domain import standalone_writeback as n
 
 
@@ -70,18 +71,16 @@ def readmission_extract(args, context):
     Original reservation/manifest/selected/refusal and old stage paths are read
     only. Every new provider/start/response belongs to the isolated suffix.
     """
-    from millefeuille.domain.parallel_stage_receipts import (
-        checked,
-        verify_pdf_readmission_adjudication,
-    )
-    from millefeuille.domain.parallel_item_scope import require_current
-    from millefeuille.domain.pdf_refusal_readmission import fresh_intake_refs
-    from millefeuille.domain.paper_intake import _artifact, _save
     from millefeuille.clients.direct_mistral import extract_pdf
     from millefeuille.domain.clean_evidence import analyze as analyze_paper
-    from millefeuille.domain.pipeline_resources import admit
-    from millefeuille.domain.pipeline_guards import stage
     from millefeuille.domain.deferred_final import seal
+    from millefeuille.domain.paper_intake import _artifact, _save
+    from millefeuille.domain.parallel_item_scope import require_current
+    from millefeuille.domain.parallel_stage_receipts import (
+        verify_pdf_readmission_adjudication,
+    )
+    from millefeuille.domain.pipeline_guards import stage
+    from millefeuille.domain.pipeline_resources import admit
 
     refs = context["pdf_readmission"]
     n.require(

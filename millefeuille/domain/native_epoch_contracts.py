@@ -7,6 +7,7 @@ New epoch outputs retain their actual full-custody birth references.
 import copy
 import inspect
 from pathlib import Path
+
 from millefeuille.domain import standalone_writeback as n
 
 _FULL = frozenset({"path", "sha256", "dev", "ino", "custody"})
@@ -68,12 +69,12 @@ def retained_full(wire, guard, custody=None, *, key=None):
 def api_preflight():
     """Inspect the actual live APIs, without fabricating an owner/capability."""
     from millefeuille.credentials import _borrow_worker_credentials
+    from millefeuille.domain import final_classification as c
+    from millefeuille.domain.parallel_item_scope import require_current
     from millefeuille.domain.parallel_native_stages import (
         NativeStageDriver,
         NativeTransports,
     )
-    from millefeuille.domain.parallel_item_scope import require_current
-    from millefeuille.domain import final_classification as c
 
     cap = inspect.signature(_borrow_worker_credentials).parameters.get(
         "item_capability"
@@ -100,12 +101,12 @@ def preflight_epoch_contracts(guard_custody_reference, custody, recipe_reference
     Future intake reservations and actual epoch birth remain runtime obligations.
     A serialized report can neither reconstruct Custody nor grant authority.
     """
+    from millefeuille.domain.ordinary_retained import Custody
     from millefeuille.domain.parallel_stage_receipts import (
+        checked,
         guard_reference_contract,
         metadata_reference_contract,
-        checked,
     )
-    from millefeuille.domain.ordinary_retained import Custody
 
     n.require(type(custody) is Custody)
     guard_wire, guard = guard_reference_contract(guard_custody_reference)

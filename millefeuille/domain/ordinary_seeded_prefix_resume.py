@@ -131,10 +131,10 @@ def _source(descriptor):
 
 def sealed_binding_metadata(reference):
     """One fixed historical NON-completed binding. Never invoke retirement APIs."""
-    from millefeuille.domain import parallel_stage_receipts as j
     from millefeuille.domain import ordinary_stopped_terminal as t
-    from millefeuille.domain.retained_native_metadata import _source as physical_source
+    from millefeuille.domain import parallel_stage_receipts as j
     from millefeuille.domain.postrun_reuse import _ref
+    from millefeuille.domain.retained_native_metadata import _source as physical_source
 
     value = j.checked(reference)
     require(
@@ -280,8 +280,8 @@ def science_metadata(reference, row, config, producer_source):
     None preserves its existing generic native-stage path. No extra stage,
     claim, epoch, provider artifact or empty namespace is accepted here.
     """
-    from millefeuille.domain import parallel_stage_receipts as j
     from millefeuille.domain import ordinary_mixed_resume as m
+    from millefeuille.domain import parallel_stage_receipts as j
     from millefeuille.domain.postrun_reuse import _ref
 
     science = j.checked(reference)
@@ -351,11 +351,12 @@ def validate_inert_science_metadata(value, custody, key):
 
 
 def _lineage(d, record, recipe, source, root, previous):
-    from millefeuille.domain import ordinary_pre_handoff_prefix as p
-    from millefeuille.domain.ordinary_stopped_terminal import _actor_gone
-    from millefeuille.domain.ordinary_retained import ref
-    from millefeuille.domain.postrun_reuse import _ref
     import ast
+
+    from millefeuille.domain import ordinary_pre_handoff_prefix as p
+    from millefeuille.domain.ordinary_retained import ref
+    from millefeuille.domain.ordinary_stopped_terminal import _actor_gone
+    from millefeuille.domain.postrun_reuse import _ref
 
     launch = d["launch"]
     require(
@@ -619,25 +620,28 @@ def observe(args, library, roots, *, root_owner_fd):
     from millefeuille.utils.progress import native_progress
 
     native_progress("startup", "started", stage="recovery-input")
-    from millefeuille.domain import ordinary_stopped_terminal as t
-    from millefeuille.domain import ordinary_post_binding_resume as old
-    from millefeuille.domain import ordinary_mixed_resume as m
+    from importlib import import_module
+
     from millefeuille.domain import ordinary_continue as c
+    from millefeuille.domain import ordinary_mixed_resume as m
+    from millefeuille.domain import ordinary_post_binding_resume as old
+    from millefeuille.domain import ordinary_stopped_terminal as t
     from millefeuille.domain import parallel_stage_receipts as j
     from millefeuille.domain.ordinary_batch import (
+        adopted_custody,
         operator_config,
         runtime_config,
         selection_bounds,
-        adopted_custody,
     )
-    from millefeuille.domain.ordinary_retained import pin
+
+    import_module("millefeuille.domain.ordinary_retained")
+    from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.pipeline_guards import marker_identity
     from millefeuille.domain.postrun_reuse import _ref
     from millefeuille.domain.retained_native_metadata import (
-        historical_sources,
         binding_metadata,
+        historical_sources,
     )
-    from millefeuille.domain.pipeline_guards import marker_identity
-    from millefeuille.domain.deferred_final import source_pins
     from millefeuille.domain.tag_selection import _validate_frozen_selection
 
     old._flags(args)
@@ -1145,14 +1149,13 @@ def validate_closure(
     value, rows, current_invocation, execution_pins, expected_pdf_plan=None
 ):
     """Historical validation takes explicit own-generation pins, never aliases."""
-    from millefeuille.domain import ordinary_stopped_terminal as t
     from millefeuille.domain import ordinary_post_binding_resume as old
-    from millefeuille.domain.retained_native_metadata import (
-        historical_sources,
-        binding_metadata,
-    )
+    from millefeuille.domain import ordinary_stopped_terminal as t
     from millefeuille.domain.ordinary_retained import pin
-    from millefeuille.domain.postrun_reuse import _ref
+    from millefeuille.domain.retained_native_metadata import (
+        binding_metadata,
+        historical_sources,
+    )
 
     require(
         value["schema"] == CLOSURE and value["state"] == "NATIVE_CLOSED_DENIAL_ONLY",
@@ -1312,8 +1315,8 @@ def validate_closure(
 
 def projection(reference, *, rows, current_invocation, expected_pdf_plan=None):
     from millefeuille.domain import ordinary_stopped_terminal as t
-    from millefeuille.domain.ordinary_retained import pin
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.ordinary_retained import pin
 
     require(
         n.safe_path(reference["path"])

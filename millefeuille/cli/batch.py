@@ -376,8 +376,9 @@ def main(argv=None):
     if args.command == "verify-completed":
         import json as terminal_json
         import sys as terminal_sys
-        from millefeuille.domain.standalone_writeback import require as terminal_require
+
         from millefeuille.domain.deferred_final import verify_existing_completed_pair
+        from millefeuille.domain.standalone_writeback import require as terminal_require
 
         terminal_require(terminal_sys.dont_write_bytecode is True)
         value = verify_existing_completed_pair(

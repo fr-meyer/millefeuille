@@ -6,13 +6,13 @@ are rebuilt between short own-CAS rounds, never paid-retried after stale CAS.
 One all-admitted final epoch is frozen, including preserved science members.
 """
 
+import asyncio
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-import asyncio
 
-from millefeuille.domain import standalone_writeback as n
-from millefeuille.domain import parallel_stage_receipts as j
 from millefeuille.domain import final_classification as c
+from millefeuille.domain import parallel_stage_receipts as j
+from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.parallel_native_stages import (
     NativeStageDriver,
     NativeTransports,
@@ -59,21 +59,24 @@ class NativeCoordinator:
         n.require(self.config["concurrency"] == self.recipe["aggregate_concurrency"])
 
     def callbacks(self):
+        def _step_callbacks():
+            steps = {}
+            for stage in (
+                "classify_provisional",
+                "classify_reconciled",
+                "review",
+                "correction",
+                "publish",
+                "readback",
+                "retain",
+            ):
+                steps[stage] = self.driver.run
+            return steps
+
         return {
             "seed": self.seed,
             "verify": self.verify,
-            "steps": {
-                stage: self.driver.run
-                for stage in (
-                    "classify_provisional",
-                    "classify_reconciled",
-                    "review",
-                    "correction",
-                    "publish",
-                    "readback",
-                    "retain",
-                )
-            },
+            "steps": _step_callbacks(),
             "close": self.close,
             "adjudications": self.adjudications,
             "adjudicate": self.adjudicate,
@@ -92,10 +95,10 @@ class NativeCoordinator:
         if proposed is None or key not in proposed["required_admission_keys"]:
             return
         n.require(key not in self.readmissions)
-        from millefeuille.domain.pdf_refusal_readmission import fresh_intake_refs
         from millefeuille.domain.ordinary_retained import (
             register_native_pdf_readmission,
         )
+        from millefeuille.domain.pdf_refusal_readmission import fresh_intake_refs
 
         with j.pdf_readmission_claim(self.producer, self.readmission_plan, key) as (
             context,

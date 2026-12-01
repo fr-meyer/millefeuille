@@ -5,9 +5,9 @@ read-only provenance, never executable orchestration or a generated descriptor.
 No UUID, source-generation digest or output-count whitelist selects a safe cut.
 """
 
-from pathlib import Path
 import copy
 import os
+from pathlib import Path
 
 from millefeuille.domain import standalone_writeback as n
 
@@ -111,13 +111,13 @@ def prepare_inputs(args):
 
 def _lineage(d, record, recipe, source, root, previous):
     """Actual immutable launcher records + exact qualified source and actor birth."""
-    from millefeuille.domain import ordinary_pre_handoff_prefix as p
-    from millefeuille.domain import ordinary_post_binding_resume as old
-    from millefeuille.domain.ordinary_stopped_terminal import _actor_gone
-    from millefeuille.domain.ordinary_stopped_terminal import _digest
     import ast
-    from millefeuille.domain.ordinary_retained import ref
+
+    from millefeuille.domain import ordinary_post_binding_resume as old
+    from millefeuille.domain import ordinary_pre_handoff_prefix as p
     from millefeuille.domain import parallel_stage_receipts as j
+    from millefeuille.domain.ordinary_retained import ref
+    from millefeuille.domain.ordinary_stopped_terminal import _actor_gone, _digest
 
     launch = p._json(d["qualified_launch_inputs"])
     require(
@@ -347,24 +347,27 @@ def _lineage(d, record, recipe, source, root, previous):
 
 
 def observe(args, library, roots, *, root_owner_fd):
-    from millefeuille.domain import ordinary_stopped_terminal as t
-    from millefeuille.domain import ordinary_mixed_resume as mixed
+    from importlib import import_module
+
     from millefeuille.domain import ordinary_continue as c
-    from millefeuille.domain import parallel_stage_receipts as j
+    from millefeuille.domain import ordinary_mixed_resume as mixed
     from millefeuille.domain import ordinary_pre_handoff_prefix as p
-    from millefeuille.domain.ordinary_retained import pin, ref
-    from millefeuille.domain.retained_native_metadata import (
-        historical_sources,
-        binding_metadata,
-    )
-    from millefeuille.domain.postrun_reuse import _ref
-    from millefeuille.domain.pipeline_guards import marker_identity
-    from millefeuille.domain.native_readmission_paths import final_root
+    from millefeuille.domain import ordinary_stopped_terminal as t
+    from millefeuille.domain import parallel_stage_receipts as j
+
+    import_module("millefeuille.domain.ordinary_retained")
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.native_readmission_paths import final_root
     from millefeuille.domain.ordinary_batch import (
+        adopted_custody,
         operator_config,
         selection_bounds,
-        adopted_custody,
+    )
+    from millefeuille.domain.pipeline_guards import marker_identity
+    from millefeuille.domain.postrun_reuse import _ref
+    from millefeuille.domain.retained_native_metadata import (
+        binding_metadata,
+        historical_sources,
     )
     from millefeuille.domain.tag_selection import _validate_frozen_selection
 
@@ -774,11 +777,11 @@ def validate_closure(
     from millefeuille.domain import ordinary_stopped_terminal as t
     from millefeuille.domain import parallel_stage_receipts as j
     from millefeuille.domain.ordinary_retained import pin
-    from millefeuille.domain.retained_native_metadata import (
-        historical_sources,
-        binding_metadata,
-    )
     from millefeuille.domain.postrun_reuse import _ref
+    from millefeuille.domain.retained_native_metadata import (
+        binding_metadata,
+        historical_sources,
+    )
 
     require(
         value["schema"] == CLOSURE
@@ -899,9 +902,9 @@ def validate_closure(
 
 
 def projection(reference, *, rows, current_invocation, expected_pdf_plan=None):
+    from millefeuille.domain.deferred_final import source_pins
     from millefeuille.domain.ordinary_retained import pin
     from millefeuille.domain.ordinary_stopped_terminal import _read
-    from millefeuille.domain.deferred_final import source_pins
 
     require(
         n.safe_path(reference["path"])
@@ -918,6 +921,7 @@ def prepare_live_plan(args, library, roots, *, root_owner_fd):
     """One native plan/write/readback; no external checkpoint or retry loop."""
     import stat
     import uuid
+
     from millefeuille.domain.ordinary_mixed_resume import plan as write_native_plan
     from millefeuille.domain.parallel_stage_receipts import _root_owned
     from millefeuille.utils.progress import native_progress

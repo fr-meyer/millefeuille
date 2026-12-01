@@ -185,7 +185,7 @@ def _capture_generation_failure(request_path, error, stage, *, _capture_token=No
         "provider_outcome": "unknown",
         "retry": "never-automatically",
     }
-    capture_scope = None
+    _retained_capture_scope = None
     n.require(_capture_token is None)
     from millefeuille.domain.ordinary_ocr_continue import active_adoption
 

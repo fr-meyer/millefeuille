@@ -1,5 +1,19 @@
+from millefeuille.clients.direct_generation import (
+    MODEL,
+    SCHEMA,
+    canonical,
+    digest,
+    generate,
+)
 from millefeuille.domain.completed_ocr import review_paths as completed_ocr_paths
 from millefeuille.domain.pipeline_receipts import save as save_artifact
+from millefeuille.domain.standalone_writeback import (
+    load,
+    read_bytes,
+    require,
+    save_new,
+    sha,
+)
 
 """Independent SDK assessment with exact evidence binding and typed verdicts."""
 
@@ -10,22 +24,6 @@ class ScientificUnresolved(Exception):
     def __init__(self, receipt):
         super().__init__("scientific candidate unresolved")
         self.receipt = receipt
-
-
-from millefeuille.clients.direct_generation import (
-    MODEL,
-    SCHEMA,
-    canonical,
-    digest,
-    generate,
-)
-from millefeuille.domain.standalone_writeback import (
-    load,
-    read_bytes,
-    require,
-    save_new,
-    sha,
-)
 
 
 def prepare_review_request(run, note_path, payload_path, *, revision=0):
@@ -80,9 +78,9 @@ def review(run, note_path, payload_path, *, revision=0, store=None):
     request, paths, hashes = prepare_review_request(
         run, note_path, payload_path, revision=revision
     )
-    from millefeuille.domain.pipeline_receipts import reserve_request, dispatch_reserved
-    from millefeuille.domain.pipeline_resources import admit
     from millefeuille.domain import standalone_writeback as n
+    from millefeuille.domain.pipeline_receipts import dispatch_reserved, reserve_request
+    from millefeuille.domain.pipeline_resources import admit
 
     request_path = dest / "review-request.json"
     response_path = dest / "review-response.json"

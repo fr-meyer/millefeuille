@@ -1,13 +1,14 @@
 """Ordinary reviewed note/tag publication with independent readback, PDFs retained."""
 
-from millefeuille.credentials import credential_value
-from millefeuille.domain.pipeline_receipts import save as save_artifact
 import asyncio
 import time
-from millefeuille.domain import standalone_writeback as n
+
+from millefeuille.credentials import credential_value
 from millefeuille.domain import clean_writeback as tags
+from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.clean_final import prepare, verify
 from millefeuille.domain.clean_inventory import build
+from millefeuille.domain.pipeline_receipts import save as save_artifact
 from millefeuille.domain.scientific_note import prepare_note
 
 
@@ -38,6 +39,7 @@ async def fresh_check(c, after_note, expected_tags, note_key):
 def effective_lineage(context, inputs, authority, dest):
     """Follow only canonical immutable store predecessors, never scan files."""
     import re
+
     from millefeuille.domain.clean_taxonomy import current, validate
 
     store = n.safe_path(context["store"])

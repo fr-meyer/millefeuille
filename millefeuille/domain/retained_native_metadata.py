@@ -2,10 +2,11 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from pathlib import Path
 import copy
 import os
+from pathlib import Path
 import stat
+
 from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.ordinary_retained import pin
 from millefeuille.domain.postrun_reuse import _ref
@@ -77,8 +78,8 @@ def _source(pins, records):
                 candidates.extend(chain)
             if recovery["schema"] == "millefeuille-native-stopped-six-seed-recovery/v1":
                 from millefeuille.domain.ordinary_seeded_prefix_resume import (
-                    SOURCE,
                     MODE,
+                    SOURCE,
                 )
 
                 chain = recovery["historical_sources"]
@@ -310,8 +311,8 @@ def retention_extension(run, witness, current, base):
     roots = _native_entries(namespace)
     n.require(0 < len(roots) <= 16)
     related = []
-    for name, status in roots:
-        n.require(stat.S_ISDIR(status.st_mode))
+    for name, _retained_status in roots:
+        n.require(stat.S_ISDIR(_retained_status.st_mode))
         raw = j.checked(_ref(namespace / name / "binding.json"))
         related.append(j.checked(j.checked(raw["recipe"])["current_invocation"]))
     stamp = (str(run), n.digest(current))
@@ -319,7 +320,7 @@ def retention_extension(run, witness, current, base):
     token = _CLOSURE.set((*_CLOSURE.get(), stamp))
     covered = set()
     try:
-        for name, status in roots:
+        for name, _retained_status in roots:
             root = namespace / name
             reference = _ref(root / "binding.json")
             binding, _, _ = binding_metadata(
@@ -460,8 +461,8 @@ def retention_extension(run, witness, current, base):
 def validate_inert_metadata(value, custody, key):
     """Strict denial-only preflight suffix. Never marks old metadata COMMITTED."""
     from millefeuille.domain import ordinary_mixed_resume as mixed
-    from millefeuille.domain.ordinary_retained import _historical_adoption
     from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
+    from millefeuille.domain.ordinary_retained import _historical_adoption
 
     n.require(key in custody.retired and key not in custody.metadata_pending)
     inert = custody.inert_metadata[key]

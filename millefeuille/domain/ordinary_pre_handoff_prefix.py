@@ -1,13 +1,13 @@
 """Finite F3 pre-handoff DENIAL provenance; no execution capability or repair."""
 
-from millefeuille.domain.protected_recovery import protected_value
 import copy
-import hashlib
+import hashlib as hashlib
 import os
 from pathlib import Path
 import stat
 
 from millefeuille.domain import standalone_writeback as n
+from millefeuille.domain.protected_recovery import protected_value
 
 SCHEMA = "millefeuille-pre-handoff-denial-input/v1"
 TARGET = "b781d204d241422db4c7ffd12ae2f99e"
@@ -93,7 +93,10 @@ def _raw(reference, cap=64 * 1024 * 1024):
         "bounded-owned-regular-input",
     )
     names = tuple("st_" + key for key in sorted(FIELDS)) + ("st_atime_ns",)
-    identity = lambda value: tuple(getattr(value, key) for key in names)
+
+    def identity(value):
+        return tuple(getattr(value, key) for key in names)
+
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NOATIME | os.O_NONBLOCK)
     try:
         require(identity(os.fstat(fd)) == identity(before), "open-custody-drift")

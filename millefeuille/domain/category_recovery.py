@@ -2,9 +2,15 @@
 
 import hashlib
 import os
+from pathlib import Path
 import re
 import stat
-from pathlib import Path
+
+from millefeuille.clients.direct_generation import (
+    digest,
+    safe_diagnostic,
+    validate_response,
+)
 from millefeuille.domain import clean_final as c
 from millefeuille.domain.decisions_classification import (
     canonical,
@@ -16,11 +22,6 @@ from millefeuille.domain.decisions_classification import (
 )
 from millefeuille.domain.final_durability import publish, reserve
 from millefeuille.domain.standalone_writeback import save_new
-from millefeuille.clients.direct_generation import (
-    digest,
-    safe_diagnostic,
-    validate_response,
-)
 
 NAME = "category-recovery-v1"
 SOURCE_FILES = (
@@ -430,9 +431,9 @@ def recover(context, approval, approval_sha256, proof_sha256, acknowledge):
     predecessors = plan.get("predecessors", [])
     binding = plan["binding"]
     request = _replacement(context, binding, proof_sha256, predecessors)
-    from millefeuille.domain.pipeline_resources import admit
-    from millefeuille.domain.pipeline_receipts import reserve_request, dispatch_reserved
     from millefeuille.clients.subscription_adapter import complete
+    from millefeuille.domain.pipeline_receipts import dispatch_reserved, reserve_request
+    from millefeuille.domain.pipeline_resources import admit
 
     request_path = attempt / "category-request.json"
     reserve_request(

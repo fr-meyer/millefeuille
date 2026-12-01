@@ -1,8 +1,9 @@
 """Ordinary native routing; historical budget and qualification routes are excluded."""
 
+from contextvars import ContextVar
 import os
 from pathlib import Path
-from contextvars import ContextVar
+
 from millefeuille.domain import standalone_writeback as n
 
 PROFILE = "native-sdk-bridge/v1"

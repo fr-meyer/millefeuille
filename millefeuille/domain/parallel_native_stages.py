@@ -1,19 +1,19 @@
 """Versioned real native stage adapters; no provider call occurs at import."""
 
-from pathlib import Path
 import asyncio
-import time
+from pathlib import Path
 import re
+import time
 
-from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain import parallel_stage_receipts as journal
-from millefeuille.domain.postrun_reuse import _ref
+from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.pipeline_receipts import save
+from millefeuille.domain.postrun_reuse import _ref
 
 
 def review_native(render_reference, *, store):
     """Actual independent_review packet, native reservation/dispatch and model."""
-    from millefeuille.domain.independent_review import review, ScientificUnresolved
+    from millefeuille.domain.independent_review import ScientificUnresolved
 
     value, _, _ = exact_render(render_reference)
     try:
@@ -83,15 +83,15 @@ async def publish_native(
     No taxonomy Lane. Caller owns the item-exclusive versioned worker scope.
     Every intent/ack remains immutable on ambiguous outcomes; no automatic retry.
     """
+    from millefeuille.credentials import credential_value
     from millefeuille.domain import clean_writeback as tags
     from millefeuille.domain.clean_inventory import build, plan
     from millefeuille.domain.clean_taxonomy import current
-    from millefeuille.domain.final_classification import epoch_publication_guard
-    from millefeuille.credentials import credential_value
     from millefeuille.domain.deferred_execution import admitted_stage
+    from millefeuille.domain.final_classification import epoch_publication_guard
     from millefeuille.domain.pipeline_receipts import dispatch_reserved
-    from millefeuille.domain.request_recovery import _normal_stage_scope, _root
     from millefeuille.domain.postrun_reuse import forbid_new_provider
+    from millefeuille.domain.request_recovery import _normal_stage_scope, _root
 
     c = note_context(render_reference, review_reference, directory)
     value, _, _ = exact_render(render_reference)
@@ -218,8 +218,8 @@ async def publish_native(
 
 async def readback_native(publication_reference, directory):
     """Fresh independent read scope, not a mutation acknowledgement replay."""
-    from millefeuille.domain import clean_writeback as tags
     from millefeuille.credentials import credential_value
+    from millefeuille.domain import clean_writeback as tags
 
     publication = journal.checked(publication_reference)
     c = note_context(publication["render"], publication["review"], directory)
@@ -267,8 +267,8 @@ def correct_native(
     from millefeuille.domain.clean_evidence import project
 
     parent = project(run, revision=parent_revision)
-    from millefeuille.domain.scientific_revision import science_path
     from millefeuille.domain.completed_ocr import review_paths as completed_ocr_paths
+    from millefeuille.domain.scientific_revision import science_path
 
     save_artifact = save
     root = science_path(run, revision).parent
@@ -331,7 +331,7 @@ def correct_native(
     }
     request["request_id"] = digest(canonical(request))
     n.require(len(canonical(request)) <= 2 * 1024 * 1024)
-    from millefeuille.domain.pipeline_receipts import reserve_request, dispatch_reserved
+    from millefeuille.domain.pipeline_receipts import dispatch_reserved, reserve_request
 
     request_path = root / "correction-request.json"
     response_path = root / "correction-response.json"
@@ -453,12 +453,12 @@ class NativeTransports:
         return enter()
 
     def reserve(self, request, role):
-        from millefeuille.domain.pipeline_receipts import (
-            reserve_request,
-            dispatch_reserved,
-        )
         from millefeuille.domain.clean_final import generation_preflight
         from millefeuille.domain.pipeline_guards import check_pause
+        from millefeuille.domain.pipeline_receipts import (
+            dispatch_reserved,
+            reserve_request,
+        )
         from millefeuille.domain.pipeline_resources import check
 
         context = self.active.get()
@@ -509,9 +509,9 @@ class NativeTransports:
 
     async def category(self, request):
         from millefeuille.clients.direct_generation import (
+            DirectGenerationError,
             generate,
             validate_response,
-            DirectGenerationError,
         )
         from millefeuille.domain.pipeline_receipts import record_generation_failure
 
@@ -547,9 +547,10 @@ class ExactItemWriter:
     )
 
     def __init__(self, render_reference, review_reference, directory):
-        from millefeuille.domain.parallel_item_scope import require_current
-        from millefeuille.credentials import credential_value
         import httpx
+
+        from millefeuille.credentials import credential_value
+        from millefeuille.domain.parallel_item_scope import require_current
 
         facts = dict(require_current(role="note"))
         n.require(facts["stage"] == "publication")
@@ -620,8 +621,8 @@ class ExactItemWriter:
         records = admission_records(intent_path)
         n.require(records and records[-1]["state"] == "DISPATCH_RESERVED")
         n.require(sum(r["state"] == "DISPATCH_RESERVED" for r in records) == 1)
-        from millefeuille.domain.final_classification import epoch_publication_guard
         from millefeuille.domain.clean_taxonomy import current
+        from millefeuille.domain.final_classification import epoch_publication_guard
 
         rendered, _, _ = exact_render(self.__render)
         candidate = rendered["epoch_candidate"]
@@ -656,8 +657,7 @@ class ExactItemWriter:
         return n.parse(response.content), response.headers
 
     async def patch_tags(self, tags, *, expected_version):
-        from millefeuille.domain import clean_inventory
-        from millefeuille.domain import clean_taxonomy
+        from millefeuille.domain import clean_inventory, clean_taxonomy
         from millefeuille.domain.final_classification import epoch_publication_guard
 
         c = self.__context
@@ -726,16 +726,16 @@ class ExactItemWriter:
 
 async def note_post_native(render_reference, review_reference, directory):
     from millefeuille.domain.standalone_writeback import (
+        KEY,
+        Transport,
+        credential_value,
+        inventory,
+        item_identity,
         load,
         require,
-        credential_value,
-        Transport,
-        item_identity,
-        inventory,
-        verify_note,
-        semantic,
         save_new,
-        KEY,
+        semantic,
+        verify_note,
     )
 
     c = note_context(render_reference, review_reference, directory)
@@ -958,12 +958,12 @@ def _plain(value):
 
 
 async def render_epoch_native(proposal_ref, destination, *, historical):
-    from millefeuille.domain.final_classification import (
-        epoch_render_inputs,
-        epoch_candidate,
-    )
     from millefeuille.domain.clean_inventory import build, plan
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.final_classification import (
+        epoch_candidate,
+        epoch_render_inputs,
+    )
     from millefeuille.domain.final_durability import publish
 
     view = epoch_render_inputs(proposal_ref)
@@ -1041,12 +1041,12 @@ async def render_epoch_native(proposal_ref, destination, *, historical):
 
 def exact_render(reference):
     """Exact current new recipe only; old final witness not relaxed or reused."""
-    from millefeuille.domain.final_classification import (
-        epoch_render_inputs,
-        epoch_candidate,
-    )
     from millefeuille.domain.clean_inventory import plan
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.final_classification import (
+        epoch_candidate,
+        epoch_render_inputs,
+    )
 
     value = journal.checked(reference)
     n.require(value["schema"] == "millefeuille-native-epoch-note-projection/v1")
@@ -1099,8 +1099,8 @@ def exact_render(reference):
 
 
 def prepare_epoch_review(run, note_path, payload_path, *, revision=0):
-    from millefeuille.domain.independent_review import prepare_review_request
     from millefeuille.clients.direct_generation import canonical, digest
+    from millefeuille.domain.independent_review import prepare_review_request
 
     render_ref = _ref(note_path.parent / "rendered.json")
     rendered, _, _ = exact_render(render_ref)
@@ -1177,6 +1177,9 @@ def verify_exact_pass(render_reference, review_reference):
 
 
 def review_epoch_transport(run, note_path, payload_path, *, revision=0, store=None):
+    from millefeuille.clients.direct_generation import generate
+    from millefeuille.domain.independent_review import ScientificUnresolved
+    from millefeuille.domain.pipeline_receipts import save as save_artifact
     from millefeuille.domain.standalone_writeback import (
         load,
         read_bytes,
@@ -1184,17 +1187,14 @@ def review_epoch_transport(run, note_path, payload_path, *, revision=0, store=No
         save_new,
         sha,
     )
-    from millefeuille.clients.direct_generation import generate
-    from millefeuille.domain.independent_review import ScientificUnresolved
-    from millefeuille.domain.pipeline_receipts import save as save_artifact
 
     dest = note_path.parent
     request, paths, hashes = prepare_epoch_review(
         run, note_path, payload_path, revision=revision
     )
-    from millefeuille.domain.pipeline_receipts import reserve_request, dispatch_reserved
-    from millefeuille.domain.pipeline_resources import admit
     from millefeuille.domain import standalone_writeback as n
+    from millefeuille.domain.pipeline_receipts import dispatch_reserved, reserve_request
+    from millefeuille.domain.pipeline_resources import admit
 
     request_path = dest / "review-request.json"
     response_path = dest / "review-response.json"
@@ -1332,10 +1332,13 @@ class NativeStageDriver:
 
     def _scope(self, proof_ref, binding, started):
         from functools import partial
+
         from millefeuille.domain.deferred_execution import callback_scope
         from millefeuille.domain.ordinary_retained import (
             publishing,
             retiring,
+        )
+        from millefeuille.domain.ordinary_retained import (
             validate as settle_custody,
         )
 
@@ -1375,13 +1378,16 @@ class NativeStageDriver:
     def intake(self, row):
         from contextlib import contextmanager
         from functools import partial
+
         from millefeuille.domain.deferred_execution import callback_scope
-        from millefeuille.domain.parallel_item_scope import item_effect_scope
         from millefeuille.domain.ordinary_retained import (
             publishing,
             retiring,
+        )
+        from millefeuille.domain.ordinary_retained import (
             validate as settle_custody,
         )
+        from millefeuille.domain.parallel_item_scope import item_effect_scope
 
         @contextmanager
         def enter():
@@ -1523,6 +1529,7 @@ class NativeStageDriver:
 
     def provider_scope(self, stage, key, epoch_ref, request_sha256, recipe_reference):
         from contextlib import contextmanager
+
         from millefeuille.domain.parallel_item_scope import require_current
 
         @contextmanager
@@ -1649,9 +1656,12 @@ class NativeStageDriver:
         }
 
     def run(self, row, reference, frozen=None):
-        from millefeuille.domain.parallel_item_scope import item_effect_scope
+        from importlib import import_module
+
         from millefeuille.domain import final_classification as classifier
-        from millefeuille.domain.deferred_execution import admitted_stage
+        from millefeuille.domain.parallel_item_scope import item_effect_scope
+
+        import_module("millefeuille.domain.deferred_execution")
 
         before = self.inspect(reference)
         n.require(before["item_key"] == row["item_key"])
@@ -1924,25 +1934,26 @@ def verify_epoch_retention_preunlink(run, witness):
 
 
 def retain_epoch_native(readback_reference, directory):
-    from millefeuille.domain.standalone_retention import (
-        _pdf,
-        _pdf_paths,
-        read_bytes,
-        safe_path,
-        sha,
-        load,
-        require,
-        canonical,
-        digest,
-        save_new,
-        SCHEMA,
-        _receipt,
-        _cloud,
-    )
     import os
 
+    from millefeuille.domain.standalone_retention import (
+        SCHEMA,
+        _cloud,
+        _pdf,
+        _pdf_paths,
+        _receipt,
+        canonical,
+        digest,
+        load,
+        read_bytes,
+        require,
+        safe_path,
+        save_new,
+        sha,
+    )
+
     witness = epoch_retention_witness(readback_reference, directory)
-    run_dir = witness["run_dir"]
+    _retained_run_dir = witness["run_dir"]
     live, reconcile, verify_cloud = True, False, False
     successor_witness = witness
     successor_witness_sha256 = n.digest(witness)
@@ -2189,7 +2200,7 @@ def epoch_retention_local(witness):
     binding_ref = chain["native_binding"]
     native = journal.verify_binding(binding_ref)
     run = n.safe_path(native["run_dir"])
-    paper = run.parent.parent
+    _retained_paper = run.parent.parent
     manifest = journal.checked(native["manifest"])
     reservation = journal.checked(native["reservation"])
     selected = journal.checked(native["selected"])

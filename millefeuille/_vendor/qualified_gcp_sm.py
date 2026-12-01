@@ -9,21 +9,32 @@ from __future__ import annotations
 
 import argparse
 import base64
-import json
-import hashlib
-import re
-import time
-import math
+from collections.abc import Callable
+from contextlib import contextmanager as _exact_contextmanager
 import fcntl
-import unicodedata
+import hashlib
+import json
+import math
 import os
+from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
+import time
+import unicodedata
 import urllib.parse
 import urllib.request
-from pathlib import Path
-from typing import Callable
+
+
+@_exact_contextmanager
+def _suppress_matching(exception_type):
+    """Match one except type exactly; never split a BaseExceptionGroup."""
+    try:
+        yield
+    except exception_type:
+        return
+
 
 PROTOCOL_VERSION = 1
 DEFAULT_IMPERSONATE_SA = (
@@ -207,8 +218,7 @@ def _read_gcp_secret_gcloud(spec: dict, gcloud: Path, impersonate_sa: str) -> st
             impersonate_sa,
         ],
         check=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         text=True,
         timeout=30,
     )
@@ -472,14 +482,14 @@ def _write_file(
 
 
 def _identity(st):
-    return dict(
-        dev=st.st_dev,
-        ino=st.st_ino,
-        uid=st.st_uid,
-        gid=st.st_gid,
-        mode=stat.S_IMODE(st.st_mode),
-        ctime_ns=st.st_ctime_ns,
-    )
+    return {
+        "dev": st.st_dev,
+        "ino": st.st_ino,
+        "uid": st.st_uid,
+        "gid": st.st_gid,
+        "mode": stat.S_IMODE(st.st_mode),
+        "ctime_ns": st.st_ctime_ns,
+    }
 
 
 def _manifest_digest(allowlist):
@@ -613,10 +623,10 @@ def _pin_current(rootfd, uidgid, transition=None):
         link = os.stat("current", dir_fd=rootfd, follow_symlinks=False)
     except FileNotFoundError:
         if transition is not None:
-            raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
+            raise ValueError("CREDENTIAL_GENERATION_UNSAFE") from None
         return None
     try:
-        linkowners = dict(owner_uid=1000, owner_gid=1003) if transition else uidgid
+        linkowners = {"owner_uid": 1000, "owner_gid": 1003} if transition else uidgid
         if (
             not stat.S_ISLNK(link.st_mode)
             or stat.S_IMODE(link.st_mode) != 0o777
@@ -651,7 +661,12 @@ def _pin_current(rootfd, uidgid, transition=None):
             if metadata.st_size > METADATA_MAX_BYTES:
                 raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         result, fd = (
-            dict(fd=fd, link=_identity(link), target=_identity(target), name=name),
+            {
+                "fd": fd,
+                "link": _identity(link),
+                "target": _identity(target),
+                "name": name,
+            },
             None,
         )
         return result
@@ -720,8 +735,8 @@ def materialize(
         generation_gid = owner_gid
     else:
         owner_uid, owner_gid = profile_uid, generation_gid
-    uidgid = dict(owner_uid=owner_uid, owner_gid=generation_gid)
-    rootowners = dict(owner_uid=owner_uid, owner_gid=root_gid)
+    uidgid = {"owner_uid": owner_uid, "owner_gid": generation_gid}
+    rootowners = {"owner_uid": owner_uid, "owner_gid": root_gid}
     bound_reader = getattr(read_secret, "__self__", None)
     if (
         isinstance(bound_reader, MetadataRestReader)
@@ -751,13 +766,13 @@ def materialize(
             pass
 
     def status(state, code=None, name=None):
-        document = dict(
-            schema="millefeuille-credential-refresh/v1",
-            status=state,
-            generation=name,
-            checked_at_unix=clock(),
-            error_code=code,
-        )
+        document = {
+            "schema": "millefeuille-credential-refresh/v1",
+            "status": state,
+            "generation": name,
+            "checked_at_unix": clock(),
+            "error_code": code,
+        }
         temp = ".refresh-" + os.urandom(16).hex()
         st = _write_file(
             rootfd, temp, json.dumps(document, separators=(",", ":")).encode(), **uidgid
@@ -824,8 +839,8 @@ def materialize(
                 transport != "metadata-rest"
                 or principal
                 != (
-                    'openclaw-secret-resolver@openclaw-family-gateway.iam.gserv'
-                    'iceaccount.com'
+                    "openclaw-secret-resolver@openclaw-family-gateway.iam.gserv"
+                    "iceaccount.com"
                 )
                 or _identity(os.fstat(rootfd)) != legacy_transition["root"]
             ):
@@ -914,11 +929,11 @@ def materialize(
                 genfd, name, file_value, retain_fd=True, **uidgid
             )
             generation_file_fds.append(held_fd)
-            entries[name] = dict(
-                requested_version=spec.get("version", "latest"),
-                resolved_version=version,
-                state="ENABLED" if version else "UNVERIFIED",
-            )
+            entries[name] = {
+                "requested_version": spec.get("version", "latest"),
+                "resolved_version": version,
+                "state": "ENABLED" if version else "UNVERIFIED",
+            }
         actual_transport = transport or (
             "metadata-rest" if structured and entries else "gcloud"
         )
@@ -936,16 +951,16 @@ def materialize(
             not -30 <= created - checked <= 300 for checked in checked_times
         ):
             raise ValueError("CREDENTIAL_INVALID")
-        metadata = dict(
-            schema="millefeuille-credential-generation/v1",
-            generation=generation,
-            created_at_unix=created,
-            expires_at_unix=created + 18000,
-            transport=actual_transport,
-            principal=principal,
-            complete=trusted,
-            entries=entries,
-        )
+        metadata = {
+            "schema": "millefeuille-credential-generation/v1",
+            "generation": generation,
+            "created_at_unix": created,
+            "expires_at_unix": created + 18000,
+            "transport": actual_transport,
+            "principal": principal,
+            "complete": trusted,
+            "entries": entries,
+        }
         raw = json.dumps(metadata, separators=(",", ":")).encode()
         if len(raw) > METADATA_MAX_BYTES:
             raise ValueError("CREDENTIAL_INVALID")
@@ -955,7 +970,9 @@ def materialize(
         generation_file_fds.append(held_fd)
         if set(os.listdir(genfd)) != set(gen_owned):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
-        for (name, expected), held_fd in zip(gen_owned.items(), generation_file_fds):
+        for (name, expected), held_fd in zip(
+            gen_owned.items(), generation_file_fds, strict=False
+        ):
             observed = os.stat(name, dir_fd=genfd, follow_symlinks=False)
             _safe_stat(observed, **uidgid)
             _safe_stat(os.fstat(held_fd), **uidgid)
@@ -999,10 +1016,8 @@ def materialize(
         status("ok", name=generation)
     except Exception:
         if locked and preflight_complete:
-            try:
+            with _suppress_matching(Exception):
                 status("failed", "CREDENTIAL_REFRESH_FAILED")
-            except Exception:
-                pass
         return fail("CREDENTIAL_REFRESH_FAILED")
     finally:
         if rootfd is not None:
@@ -1063,8 +1078,8 @@ def main(argv: list[str] | None = None) -> int:
         "--legacy-transition",
         type=Path,
         help=(
-            'explicit reviewed metadata-only legacy preimage permission'
-            '; materialize only'
+            "explicit reviewed metadata-only legacy preimage permission"
+            "; materialize only"
         ),
     )
     args = parser.parse_args(argv)
@@ -1087,9 +1102,9 @@ def main(argv: list[str] | None = None) -> int:
             return fail("gcloud missing")
         if not stat.S_ISREG(st.st_mode) or not os.access(gcloud, os.X_OK):
             return fail("gcloud not executable")
-        read_secret = lambda spec: read_gcp_secret_gcloud(
-            spec, gcloud, args.impersonate_sa
-        )
+
+        def read_secret(spec):
+            return read_gcp_secret_gcloud(spec, gcloud, args.impersonate_sa)
     else:
         if args.http_timeout <= 0 or args.http_timeout > 30:
             return fail("invalid http timeout")

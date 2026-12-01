@@ -6,9 +6,9 @@ caller-provided identity can authorize a different generation or operation.
 The installed public package contains names/validators, not private records.
 """
 
-from contextlib import contextmanager
 import argparse
 import ast
+from contextlib import contextmanager
 import copy
 import hashlib
 import json

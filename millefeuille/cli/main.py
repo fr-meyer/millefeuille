@@ -1,25 +1,5 @@
-from millefeuille.credentials import CredentialError, credential_source
-
-"""Packaged CLI entry point for Millefeuille.
-
-This module mirrors the repo-root main.py but is designed for installed-package
-invocation via ``millefeuille`` (console_scripts) or
-``python -m millefeuille``.  Key differences from the repo-root copy:
-
-1. ``register_configs()`` is called at **module level** so that Hydra's
-   config store is populated before the ``@hydra.main`` decorator fires.
-2. When all operations are disabled the CLI prints a help/usage message and
-   exits cleanly (exit 0) instead of raising ``ConfigError``.
-3. Path-consuming modes (download, save-to-disk) reject the packaged
-   placeholder defaults and require an explicit override.
-"""
-from millefeuille.credentials import (
-    credential_value,
-    native_batch_credential_scope,
-)
-from contextlib import ExitStack
-
 from collections.abc import Mapping
+from contextlib import ExitStack
 import json
 import logging
 import os
@@ -44,6 +24,12 @@ from millefeuille.clients.exceptions import (
 from millefeuille.clients.mistral_client import MistralClient
 from millefeuille.clients.ocr_client import OCRClient
 from millefeuille.clients.zotero_client import ZoteroClient
+from millefeuille.credentials import (
+    CredentialError,
+    credential_source,
+    credential_value,
+    native_batch_credential_scope,
+)
 from millefeuille.domain.config import (
     PACKAGED_PLACEHOLDER_DOWNLOAD_FOLDER,
     PACKAGED_PLACEHOLDER_LIBRARY_ID,
@@ -76,6 +62,21 @@ from millefeuille.domain.config import (
 from millefeuille.domain.tree_processor import TreeStructureProcessor
 from millefeuille.utils.logging import setup_logging
 from millefeuille.utils.redaction import redact_message
+
+"""Packaged CLI entry point for Millefeuille.
+
+This module mirrors the repo-root main.py but is designed for installed-package
+invocation via ``millefeuille`` (console_scripts) or
+``python -m millefeuille``.  Key differences from the repo-root copy:
+
+1. ``register_configs()`` is called at **module level** so that Hydra's
+   config store is populated before the ``@hydra.main`` decorator fires.
+2. When all operations are disabled the CLI prints a help/usage message and
+   exits cleanly (exit 0) instead of raising ``ConfigError``.
+3. Path-consuming modes (download, save-to-disk) reject the packaged
+   placeholder defaults and require an explicit override.
+"""
+
 
 # ---------------------------------------------------------------------------
 # Populate Hydra's ConfigStore before the @hydra.main decorator is evaluated.

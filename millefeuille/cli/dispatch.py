@@ -92,8 +92,8 @@ def entrypoint():
     if not args or args[0] not in ROUTES:
         return _dispatch(args)
     from millefeuille.domain.protected_recovery import (
-        command_scope,
         ProtectedRecoveryError,
+        command_scope,
     )
 
     try:

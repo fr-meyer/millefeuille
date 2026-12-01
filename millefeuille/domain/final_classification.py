@@ -1,6 +1,8 @@
 """Standalone final selector. Historical source artifacts are never overwritten."""
 
+from contextlib import contextmanager as _exact_contextmanager
 from datetime import UTC, datetime
+import json
 import math
 import os
 
@@ -14,6 +16,7 @@ from millefeuille.domain.decisions_classification import (
     read_bytes,
     require,
     safe_path,
+    save_new,
     sha,
 )
 from millefeuille.domain.final_durability import reserve, sync
@@ -22,6 +25,16 @@ from millefeuille.domain.taxonomy import (
     validate_taxonomy_lock,
     validate_taxonomy_registry,
 )
+
+
+@_exact_contextmanager
+def _suppress_matching(exception_type):
+    """Match one except type exactly; never split a BaseExceptionGroup."""
+    try:
+        yield
+    except exception_type:
+        return
+
 
 CREATE = "create_new_category"
 
@@ -360,8 +373,6 @@ def reconcile(context, store):
 # Native classification epochs. The ordinary coordinator supplies the SINGLE
 # invocation-wide admission budget and actual provider adapters. No executor,
 # scheduler, credentials, paid science or publication transport lives here.
-import json
-from millefeuille.domain.decisions_classification import save_new
 
 EPOCH_SCHEMA = "millefeuille-native-classification-epoch/v1"
 EPOCH_STATES = (
@@ -408,10 +419,10 @@ def _epoch_load(reference):
 
 def _epoch_put(path, value):
     n = _epoch_native()
-    try:
-        n.save_new(safe_path(path), value)
-    except FileExistsError:
-        pass  # immutable equality is independently read back below
+    with _suppress_matching(FileExistsError):
+        n.save_new(
+            safe_path(path), value
+        )  # immutable equality is independently read back below
     reference = _epoch_ref(path)
     require(_epoch_load(reference) == value)
     return reference
@@ -428,7 +439,7 @@ def _epoch_pointer(registry):
 
 
 def _epoch_validate_member(member, epoch):
-    from pathlib import Path
+
     from millefeuille.domain.deferred_final import read_sealed
     from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
 
@@ -549,6 +560,7 @@ def epoch_snapshot(
     """Durable snapshot, never a provider call or taxonomy installation."""
     import fcntl
     from pathlib import Path
+
     from millefeuille.domain import clean_taxonomy as taxonomy
     from millefeuille.domain.deferred_final import source_pins
 
@@ -560,7 +572,10 @@ def epoch_snapshot(
         and type(concurrency) is int
         and concurrency > 0
     )
-    intent, selection = _epoch_load(invocation_ref), _epoch_load(selection_ref)
+    intent, _retained_selection = (
+        _epoch_load(invocation_ref),
+        _epoch_load(selection_ref),
+    )
     original = Path(invocation_ref["path"]).parent
     require(Path(selection_ref["path"]).parent == original)
     require(
@@ -720,10 +735,10 @@ def _epoch_claim_dispatch(claim, binding):
     except FileExistsError:
         raise RuntimeError(
 
-                "UNKNOWN_EFFECT_HOLD: existing dispatch has no independentl"
-                "y finished response"
+                'UNKNOWN_EFFECT_HOLD: existing dispatch has no independently finish'
+                'ed response'
 
-        )
+        ) from None
     try:
         encoded = canonical(binding)
         offset = 0
@@ -739,9 +754,8 @@ async def _epoch_call(
     root, stage, request, *, key, epoch_ref, admit, callback, decision=False
 ):
     """Exactly-once dispatch claim; uncertain effects are NEVER retried here."""
-    import errno
 
-    n = _epoch_native()
+    _retained_n = _epoch_native()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     raw_request = request if isinstance(request, bytes) else canonical(request)
     binding = {
@@ -751,10 +765,8 @@ async def _epoch_call(
         "request_sha256": sha(raw_request),
     }
     request_path = root / (stage + "-request.json")
-    try:
+    with _suppress_matching(FileExistsError):
         save_new(request_path, raw_request)
-    except FileExistsError:
-        pass
     require(read_bytes(request_path) == raw_request)
     intent_path = root / (stage + "-intent.json")
     _epoch_put(intent_path, binding)
@@ -809,6 +821,7 @@ async def _epoch_call(
 def _epoch_derive(registry, proposal):
     """Native validation with a replay-stable version identity, not random UUID."""
     import copy
+
     from millefeuille.domain import clean_taxonomy as taxonomy
 
     successor, chosen = taxonomy.derive(registry, proposal)
@@ -828,7 +841,7 @@ def _epoch_derive(registry, proposal):
 
 
 def _epoch_context(science, epoch, epoch_ref, member):
-    import uuid
+
     from millefeuille.domain import clean_final
 
     context = clean_final.prepare(
@@ -929,7 +942,7 @@ async def epoch_classify(
     epoch_ref, item_key, *, admit, decision, category, revision_ref=None
 ):
     """Parallel-safe per-item request/proposal; taxonomy snapshot is immutable."""
-    from millefeuille.domain import clean_final, clean_taxonomy as taxonomy
+    from millefeuille.domain import clean_final
 
     epoch = _epoch_document(epoch_ref)
     member = _epoch_member(epoch, epoch_ref, item_key, revision_ref)
@@ -1013,8 +1026,8 @@ async def epoch_classify(
 
 def _epoch_verify_proposal(reference):
     """Re-derive provider result/transport from exact durable native requests."""
-    from millefeuille.domain import clean_final, clean_taxonomy as taxonomy
     from millefeuille.clients.direct_generation import validate_response
+    from millefeuille.domain import clean_final
 
     value = _epoch_load(reference)
     epoch = _epoch_document(value["epoch"])
@@ -1092,6 +1105,7 @@ def epoch_merge_plan(snapshot, current, proposals):
     """Pure deterministic candidate graph; distinct wording is NOT distinct meaning."""
     import copy
     import itertools
+
     from millefeuille.domain import clean_taxonomy as taxonomy
     from millefeuille.domain.final_taxonomy import normalize
 
@@ -1245,8 +1259,10 @@ def epoch_reconcile_plan(closed_ref, store):
 
 def epoch_adjudication_requests(plan):
     """One bounded comparison per request; caller parallelizes with shared C4."""
-    from millefeuille.clients.direct_generation import MODEL as GENERATION_MODEL, SCHEMA
     import uuid
+
+    from millefeuille.clients.direct_generation import MODEL as GENERATION_MODEL
+    from millefeuille.clients.direct_generation import SCHEMA
 
     n = _epoch_native()
     requests = []
@@ -1306,6 +1322,7 @@ async def epoch_adjudication_step(plan, request, *, admit, category):
 def epoch_resolve_plan(plan, adjudications=()):
     """Pure semantic resolution: append-only, stable IDs, no invented PASS."""
     import copy
+
     from millefeuille.clients.direct_generation import validate_response
     from millefeuille.domain import clean_taxonomy as taxonomy
     from millefeuille.domain.final_taxonomy import normalize
@@ -1559,7 +1576,7 @@ def epoch_final_snapshot(
     concurrency=4,
 ):
     """Explicit all-admitted collection barrier; no automatic final-stage paid loop."""
-    n = _epoch_native()
+    _retained_n = _epoch_native()
     records = []
     for record in closed_epochs:
         reconciled = epoch_verify_reconciliation(record)
@@ -1678,8 +1695,8 @@ def epoch_render_inputs(final_proposal_ref):
     and optional correction1. Never calls finish/verify/prepare_note/review or
     manufactures a legacy producer/installation receipt.
     """
-    from millefeuille.domain.manifest_lineage import validate
     from millefeuille.domain.clean_evidence import project
+    from millefeuille.domain.manifest_lineage import validate
     from millefeuille.domain.scientific_note import prepared_note
 
     proposal = _epoch_verify_proposal(final_proposal_ref)

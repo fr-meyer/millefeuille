@@ -5,15 +5,14 @@ current package digest on the real CLI authorizes the source successor; old
 producer maps stay original and are independently checked against frozen source.
 """
 
-from millefeuille.domain.protected_recovery import protected_value
-
 import os
 from pathlib import Path
 import stat
 
 from millefeuille.domain import standalone_writeback as n
-from millefeuille.domain.ordinary_retained import directory_ref, pin, ref, pin_directory
+from millefeuille.domain.ordinary_retained import directory_ref, pin, pin_directory, ref
 from millefeuille.domain.postrun_reuse import _ref as state_ref
+from millefeuille.domain.protected_recovery import protected_value
 
 STATE = "MIXED_WAVE_SAME_INTENT"
 SCHEMA = "millefeuille-native-mixed-wave-plan/v1"
@@ -54,9 +53,9 @@ def producer_check(pins, source):
 
 def science_checkpoint(reference, row, config, producer_source):
     """Allow only sealed science + its definitive provider ledger and observers."""
+    from millefeuille.domain.batch_reporting import _response
     from millefeuille.domain.deferred_final import RECEIPT, verify
     from millefeuille.domain.ordinary_continue import compare_selected
-    from millefeuille.domain.batch_reporting import _response
 
     n.require(state_ref(reference["path"]) == reference)
     from millefeuille.domain.parallel_stage_receipts import checked
@@ -267,7 +266,7 @@ def completed_checkpoint(
     the coordinator skips this checkpoint before any effect scope and Custody
     marks every completed-preserved key completion-only (including keep-PDF).
     """
-    from millefeuille.domain.deferred_final import verify_completed, read_sealed
+    from millefeuille.domain.deferred_final import read_sealed, verify_completed
     from millefeuille.domain.ordinary_continue import compare_selected
 
     reader = None
@@ -419,12 +418,12 @@ def preserved_denials(adopted, row, config):
     }
     files, dirs = inventory(adopted["paper"])
     n.require(files == expected and dirs == adopted["directories"])
+    from millefeuille.domain.retained_provenance import cover_unknown
     from millefeuille.domain.tag_selection import (
-        _Inventory,
         _directory,
+        _Inventory,
         _paper_inventory,
     )
-    from millefeuille.domain.retained_provenance import cover_unknown
 
     budget, pdfs, holds, proven, pending = _Inventory(), {}, [], [], []
     with _directory(Path(adopted["paper"]), budget) as fd:
@@ -630,12 +629,12 @@ def passive_checkpoint(
 
 def passive_denials(adopted, row, config):
     """Exact native discovery DENY observations from the authenticated closed tree."""
+    from millefeuille.domain.retained_provenance import cover_unknown
     from millefeuille.domain.tag_selection import (
-        _Inventory,
         _directory,
+        _Inventory,
         _paper_inventory,
     )
-    from millefeuille.domain.retained_provenance import cover_unknown
 
     validate_passive(adopted, row, config)
     budget, pdfs, holds, proven, pending = _Inventory(), {}, [], [], []
@@ -738,12 +737,12 @@ def observe(args, library, roots):
             )
         )
     )
+    from millefeuille.domain.batch_reporting import publication_success
+    from millefeuille.domain.deferred_final import source_pins
     from millefeuille.domain.ordinary_batch import operator_config, selection_bounds
     from millefeuille.domain.ordinary_continue import census, json_reference
-    from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.pipeline_guards import check_pause, marker_identity
     from millefeuille.domain.tag_selection import _validate_frozen_selection
-    from millefeuille.domain.pipeline_guards import marker_identity, check_pause
-    from millefeuille.domain.batch_reporting import publication_success
 
     root = n.safe_path(args.output_dir)
     previous = n.safe_path(args.continue_invocation)
@@ -938,7 +937,7 @@ def observe(args, library, roots):
     for record in guard.get("reconciled_holds", ()):
         holds[record["path"]] = record
     # Any selected-key hold not explicitly verified above is a hard stop.
-    for name, status in entries(root):
+    for name, _retained_status in entries(root):
         if name.startswith(("HELD-", "FINAL-HELD-", "UNRESOLVED-")):
             marker = root / name
             value = n.load(marker)
@@ -1080,6 +1079,7 @@ def check_resume_alias_scope(context, current):
     The raw current scope and its false global completeness flag stay untouched.
     """
     from collections import Counter
+
     from millefeuille.domain.tag_selection import _checked
 
     _checked(current, "scope_sha256")
@@ -1145,7 +1145,10 @@ def check_resume_alias_scope(context, current):
                 for record in observed["unknown_attempts"]
             )
         )
-    counts = lambda holds: Counter(n.canonical(value) for value in holds)
+
+    def counts(holds):
+        return Counter(n.canonical(value) for value in holds)
+
     n.require(
         counts(current["unresolved_holds"])
         == counts(old["unresolved_holds"]) + counts(expected) + counts(passive_holds)
@@ -1200,8 +1203,8 @@ def current_scope(context, current):
 
 def validate_execution(reference, receipt, *, current=False):
     """Canonical old-producer/new-executor link, not a retroactive old hash."""
-    from millefeuille.domain.ordinary_continue import json_reference
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.ordinary_continue import json_reference
 
     handoff = json_reference(reference)
     n.require(handoff["schema"] == "millefeuille-native-mixed-wave-continuation/v1")
@@ -1318,11 +1321,11 @@ def approved_baseline(
     args, previous, intent_ref, selection_ref, config, retained, proofs
 ):
     """Explicit owner-authorized NEW baseline; never a historical CAS proof."""
-    from millefeuille.domain.ordinary_continue import json_reference
-    from millefeuille.domain.standalone_retention import validate_completed_retention
+    from millefeuille.domain.clean_final import directory, prepare, verify
     from millefeuille.domain.clean_retention import verify_witness
-    from millefeuille.domain.clean_final import prepare, verify, directory
-    from millefeuille.domain.ordinary_retained import retained_directory, attributes
+    from millefeuille.domain.ordinary_continue import json_reference
+    from millefeuille.domain.ordinary_retained import attributes, retained_directory
+    from millefeuille.domain.standalone_retention import validate_completed_retention
 
     path = getattr(args, "resume_baseline_input", None)
     digest = getattr(args, "resume_baseline_sha256", None)
@@ -1497,7 +1500,7 @@ def approved_baseline(
         ref(Path(value["book_producer_source"]) / name)
         for name in witness["source_pins"]
     )
-    pins = {p: record for p, record in files.items()}
+    pins = dict(files.items())
     pins.update({record["path"]: ref(record["path"]) for record in inputs})
     proof = {
         "schema": "millefeuille-native-prospective-taxonomy-baseline-plan/v1",
@@ -1546,9 +1549,9 @@ def inherited_established_baseline(guard):
     current taxonomy authority. Current retained guard/CAS remains independent.
     """
     from millefeuille.domain.native_epoch_contracts import pinned_wire
+    from millefeuille.domain.ordinary_recipe_resume import _handoff
     from millefeuille.domain.parallel_stage_receipts import checked
     from millefeuille.domain.postrun_reuse import read_role
-    from millefeuille.domain.ordinary_recipe_resume import _handoff
 
     expected = protected_value("_INHERITED_BASELINE")
     intent_ref, selection_ref = expected["intent"], expected["selection"]
@@ -1612,7 +1615,7 @@ def inherited_established_baseline(guard):
     hop, hop_guard = current, guard
     seen = set()
     original_guard = None
-    for depth in range(32):
+    for _retained_depth in range(32):
         n.require(hop not in seen and hop.parent == original / "continuations")
         seen.add(hop)
         n.require(hop_guard["schema"] == guard["schema"])
@@ -1749,7 +1752,7 @@ def validate_baseline(proof):
 
 def baseline_admission_lock(context):
     """Existing native taxonomy CAS lock, released only after guard capture."""
-    from contextlib import contextmanager, ExitStack
+    from contextlib import ExitStack, contextmanager
     import fcntl
 
     @contextmanager

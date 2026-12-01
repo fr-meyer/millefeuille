@@ -1,15 +1,11 @@
 """Explicit standalone, one-paper processing. No Zotero mutation surface."""
 
 from __future__ import annotations
-from millefeuille.credentials import (
-    CredentialError,
-    command_credential_scope,
-    credential_value,
-)
 
 import argparse
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC as UTC
+from datetime import datetime as datetime
 import hashlib
 import json
 import logging
@@ -20,13 +16,17 @@ import shutil
 import subprocess
 import sys
 from urllib.parse import urlencode, urlsplit
-import uuid
+import uuid as uuid
 
 import httpx
 
-from millefeuille.domain.writeback_http import _identity, _pairs, _project
-
+from millefeuille.credentials import (
+    CredentialError,
+    command_credential_scope,
+    credential_value,
+)
 from millefeuille.domain.pdf_chunks import ORIGINAL_MAX_BYTES
+from millefeuille.domain.writeback_http import _identity, _pairs, _project
 
 PDF_CAP = ORIGINAL_MAX_BYTES
 JSON_CAP = 1_000_000
@@ -403,10 +403,10 @@ def _review_or_correct_candidate(args, result, *, revision):
     The current caller deliberately retains the original final lane until the
     coordinator and immutable stage checkpoint readers support this boundary.
     """
-    from millefeuille.domain.scientific_note import prepare_note
-    from millefeuille.domain.scientific_revision import correct
     from millefeuille.domain.independent_review import ScientificUnresolved
     from millefeuille.domain.pipeline_guards import check_pause
+    from millefeuille.domain.scientific_note import prepare_note
+    from millefeuille.domain.scientific_revision import correct
 
     run = _safe_path(result["run_dir"])
     store = _safe_path(args.taxonomy_store)
@@ -427,10 +427,10 @@ def _review_or_correct_candidate(args, result, *, revision):
 
 def _classify_corrected_candidate(args, result, *, revision):
     """Fresh corrected classification; caller MUST own the serial final lane."""
-    from millefeuille.domain.clean_final import prepare, execute
     from millefeuille.domain.clean_cards import export
-    from millefeuille.domain.scientific_revision import science_path
+    from millefeuille.domain.clean_final import execute, prepare
     from millefeuille.domain.pipeline_receipts import save
+    from millefeuille.domain.scientific_revision import science_path
 
     run = _safe_path(result["run_dir"])
     store = _safe_path(args.taxonomy_store)
@@ -445,11 +445,11 @@ def _classify_corrected_candidate(args, result, *, revision):
 
 def _commit_reviewed_candidate(args, result, *, revision, prepared):
     """Unchanged exact-byte/card/native publication checks, under final lane."""
-    from millefeuille.domain.clean_final import prepare
     from millefeuille.domain.clean_cards import validate_export
-    from millefeuille.domain.scientific_revision import science_path
-    from millefeuille.domain.scientific_completion import complete
+    from millefeuille.domain.clean_final import prepare
     from millefeuille.domain.decisions_classification import load, require
+    from millefeuille.domain.scientific_completion import complete
+    from millefeuille.domain.scientific_revision import science_path
 
     run = _safe_path(result["run_dir"])
     store = _safe_path(args.taxonomy_store)

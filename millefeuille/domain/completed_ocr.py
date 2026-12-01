@@ -29,7 +29,7 @@ def resolve(run, *, record=None):
     work = stage_root(run)
     record = n.load(work / "03-ocr-completed.json") if record is None else record
     n.require("d5" not in record)
-    fresh = "d5" in record
+    _retained_fresh = "d5" in record
     n.require(set(record) == {"files", "result"})
     n.require(set(record["files"]) == set(NAMES))
     manifest = n.load(run.parent.parent / "manifest.json")

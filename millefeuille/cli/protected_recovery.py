@@ -7,9 +7,9 @@ from pathlib import Path
 
 def main(argv=None):
     from millefeuille.domain.protected_recovery import (
-        write_descriptor,
         SCHEMA,
         ProtectedRecoveryError,
+        write_descriptor,
     )
 
     parser = argparse.ArgumentParser(prog="millefeuille recovery-input")
@@ -17,8 +17,8 @@ def main(argv=None):
     export = sub.add_parser(
         "extract",
         help=(
-            'Extract authenticated private adapter data without executi'
-            'ng historical code'
+            "Extract authenticated private adapter data without executi"
+            "ng historical code"
         ),
     )
     export.add_argument(
@@ -32,8 +32,8 @@ def main(argv=None):
         type=Path,
         required=True,
         help=(
-            'New descriptor in an existing owner-private directory (nev'
-            'er the source/public package)'
+            "New descriptor in an existing owner-private directory (nev"
+            "er the source/public package)"
         ),
     )
     args = parser.parse_args(argv)

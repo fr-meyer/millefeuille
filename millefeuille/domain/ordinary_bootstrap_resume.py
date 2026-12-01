@@ -6,21 +6,21 @@ The ordinary begin journal then archives the exact current PAUSE into a NEW
 continuation. Never repair an old guard, invent a result, or re-adopt a baseline.
 """
 
-from pathlib import Path
-import copy
 from collections import Counter
+import copy
+from pathlib import Path
 import stat
 
-from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain import ordinary_mixed_resume as mixed
+from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.ordinary_continue import (
+    _native_entries,
     census,
     json_reference,
-    _native_entries,
 )
-from millefeuille.domain.ordinary_retained import ref, pin, pin_directory
+from millefeuille.domain.ordinary_retained import pin, pin_directory, ref
+from millefeuille.domain.parallel_stage_receipts import _root_owned, checked
 from millefeuille.domain.postrun_reuse import _ref as state_ref
-from millefeuille.domain.parallel_stage_receipts import checked, _root_owned
 
 # The reviewed actual failed source writes/fsyncs native-stage-recipe.json
 # BEFORE open_producer, worker credentials, coordinator/executor or stage calls.
@@ -100,15 +100,15 @@ def _failed_source(args, pins):
 
 def observe(args, library, roots):
     """Must be called by the REAL ordinary CLI under its kernel root lock."""
+    from millefeuille.domain.deferred_final import source_pins
     from millefeuille.domain.ordinary_batch import (
+        native_pdf_inputs,
         operator_config,
         runtime_config,
         selection_bounds,
-        native_pdf_inputs,
     )
-    from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.pipeline_guards import check_pause, marker_identity
     from millefeuille.domain.tag_selection import _validate_frozen_selection
-    from millefeuille.domain.pipeline_guards import marker_identity, check_pause
 
     n.require(getattr(args, "resume_bootstrap_before_metadata", None) is True)
     n.require(

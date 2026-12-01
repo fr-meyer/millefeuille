@@ -4,6 +4,7 @@ No workspace script, subprocess, gcloud fallback, env export or provider call.
 One generation per native projection: renewal is only before a new owner scope.
 """
 
+from contextlib import contextmanager as _exact_contextmanager
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 import hashlib
@@ -17,13 +18,23 @@ import stat
 import time
 
 from millefeuille.credentials import (
-    CredentialError,
-    CredentialSession,
+    _SCOPE,
     PRINCIPAL,
     SOURCES,
-    _SCOPE,
+    CredentialError,
+    CredentialSession,
     credential_scope,
 )
+
+
+@_exact_contextmanager
+def _suppress_matching(exception_type):
+    """Match one except type exactly; never split a BaseExceptionGroup."""
+    try:
+        yield
+    except exception_type:
+        return
+
 
 _SCHEMA = "millefeuille-native-auth-config/v1"
 _CORE_SHA256 = "e901ce7b29e3ecd0188b9523fa6c74f8323c6ff35bf3273e01d91eab70967e47"
@@ -303,12 +314,10 @@ def refresh(config, *, legacy_transition=None):
     allowlist = _manifest(config, core)
     transition = None
     if legacy_transition is not None:
-        try:
+        with _suppress_matching(Exception):
             transition = core.load_legacy_transition(
                 _absolute(os.fspath(legacy_transition))
             )
-        except Exception:
-            pass
         if transition is None:
             _fail("CREDENTIAL_GENERATION_UNSAFE")
     native_progress("startup", "started", stage="credential-provisioning")

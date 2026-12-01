@@ -1,10 +1,10 @@
 """Explicit clean root initialization and bounded one-paper lifecycle."""
 
-from millefeuille.credentials import CredentialError, command_credential_scope
-
 import argparse
 import asyncio
 import json
+
+from millefeuille.credentials import CredentialError, command_credential_scope
 
 
 def run_clean_start_cli(argv=None):
@@ -65,10 +65,8 @@ def run_clean_start_cli(argv=None):
                         {
                             "status": "blocked",
                             "reason": (
-
-                                    'Local clean-completion proof failed; no provid'
-                                    'er or external writeback attempted.'
-
+                                "Local clean-completion proof failed; no provid"
+                                "er or external writeback attempted."
                             ),
                         }
                     )

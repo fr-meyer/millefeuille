@@ -7,8 +7,9 @@ root-owner fd can mint a current observation. No result/PAUSE repair or executor
 import copy
 import os
 from pathlib import Path
-from millefeuille.domain.native_readmission_paths import final_root
+
 from millefeuille.domain import standalone_writeback as n
+from millefeuille.domain.native_readmission_paths import final_root
 
 INPUT = "millefeuille-native-post-first-binding-custody/v1"
 MODE = "millefeuille-native-post-first-binding-recovery/v1"
@@ -88,12 +89,12 @@ def _flags(args):
 
 def _lineage(d, record, recipe, source, root, previous):
     """Actual immutable launcher records + exact qualified source and actor birth."""
-    from millefeuille.domain import ordinary_pre_handoff_prefix as p
-    from millefeuille.domain.ordinary_stopped_terminal import _actor_gone
-    from millefeuille.domain.ordinary_stopped_terminal import _digest
     import ast
-    from millefeuille.domain.ordinary_retained import ref
+
+    from millefeuille.domain import ordinary_pre_handoff_prefix as p
     from millefeuille.domain import parallel_stage_receipts as j
+    from millefeuille.domain.ordinary_retained import ref
+    from millefeuille.domain.ordinary_stopped_terminal import _actor_gone, _digest
 
     launch = p._json(d["qualified_launch_inputs"])
     require(
@@ -321,21 +322,23 @@ def _lineage(d, record, recipe, source, root, previous):
 
 def observe(args, library, roots, *, root_owner_fd):
     """Fresh same-fd full-census proof. Counts follow exact typed decomposition."""
-    from millefeuille.domain import ordinary_stopped_terminal as t
-    from millefeuille.domain import ordinary_metadata_resume as m
+    from importlib import import_module
+
     from millefeuille.domain import ordinary_continue as c
     from millefeuille.domain import ordinary_mixed_resume as mixed
+    from millefeuille.domain import ordinary_stopped_terminal as t
     from millefeuille.domain import parallel_stage_receipts as j
-    from millefeuille.domain import ordinary_retained as retained
-    from millefeuille.domain.retained_native_metadata import (
-        qualify_source,
-        historical_sources,
-        binding_metadata,
-    )
-    from millefeuille.domain.pipeline_guards import marker_identity
+
+    import_module("millefeuille.domain.ordinary_retained")
     from millefeuille.domain.deferred_final import source_pins
     from millefeuille.domain.ordinary_stopped_terminal import _digest
+    from millefeuille.domain.pipeline_guards import marker_identity
     from millefeuille.domain.postrun_reuse import _ref
+    from millefeuille.domain.retained_native_metadata import (
+        binding_metadata,
+        historical_sources,
+        qualify_source,
+    )
 
     _flags(args)
     d = _input(args)
@@ -901,11 +904,11 @@ def validate_closure(
         and t._read(stop["exit"])["requestedSignals"] == [],
         "recorded-native-supported-stop-not-replay",
     )
-    from millefeuille.domain.retained_native_metadata import (
-        historical_sources,
-        binding_metadata,
-    )
     from millefeuille.domain.postrun_reuse import _ref
+    from millefeuille.domain.retained_native_metadata import (
+        binding_metadata,
+        historical_sources,
+    )
 
     with historical_sources(value["reader_descriptors"]):
         raw = t._read(history["first_binding"])
@@ -944,8 +947,8 @@ def validate_closure(
 
 def projection(reference, *, rows, current_invocation, expected_pdf_plan=None):
     from millefeuille.domain import ordinary_stopped_terminal as t
-    from millefeuille.domain.ordinary_retained import pin
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.ordinary_retained import pin
 
     require(
         n.safe_path(reference["path"])

@@ -398,12 +398,9 @@ def exception_locations(error):
 def native_paper(reference, *, store=None):
     """Report the actual typed native chain, never old clean-final witnesses."""
     from millefeuille.domain import parallel_stage_receipts as j
-    from millefeuille.domain.parallel_native_stages import (
-        NativeStageDriver,
-        verify_native_readback,
-    )
-    from millefeuille.domain.postrun_reuse import _ref
+    from millefeuille.domain.parallel_native_stages import verify_native_readback
     from millefeuille.domain.pipeline_receipts import admission_records
+    from millefeuille.domain.postrun_reuse import _ref
 
     value = j.verify(reference)
     bound = j.verify_binding(value["binding"])
@@ -416,7 +413,7 @@ def native_paper(reference, *, store=None):
     attempts = [a for a in result["attempts"] if not a["intent"].startswith(prefix)]
     responses = [r for r in result["responses"] if not r["path"].startswith(prefix)]
     for path in sorted(native_root.rglob("*-request.json")):
-        root = path.parent
+        _retained_root = path.parent
         name = path.name
         response_path = path.with_name(name.replace("-request.json", "-response.json"))
         finished = path.with_name(name.replace("-request.json", "-finished.json"))
@@ -459,7 +456,7 @@ def native_paper(reference, *, store=None):
         verify_native_readback(
             readback["evidence"]["publication"], readback["evidence"]["readback"]
         )
-        p = j.checked(readback["evidence"]["publication"])
+        _retained_p = j.checked(readback["evidence"]["publication"])
         directory = Path(readback["evidence"]["publication"]["path"]).parent
         for filename, kind in [
             ("standalone-writeback-NOTE.json", "note"),

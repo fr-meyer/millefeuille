@@ -19,7 +19,6 @@ BINDING = (
 def _snapshot(paper):
     # Reuse the established private single-link identity/hash fence, not a service.
     from millefeuille.domain.category_recovery import _pin
-
     from millefeuille.domain.deferred_final import _checkpoint_entries
 
     pins = {}
@@ -40,9 +39,9 @@ def _unchanged(paper, pins):
 
 
 def _inputs(run, *, retention_binding=False):
+    from millefeuille.domain.completed_ocr import resolve
     from millefeuille.domain.manifest_lineage import validate
     from millefeuille.domain.paper_intake import _artifact
-    from millefeuille.domain.completed_ocr import resolve
 
     # Normal completion always requires actual source bytes. Only the pure
     # retention binding composes with strict original07/08 after deletion.
@@ -113,8 +112,8 @@ def _inputs(run, *, retention_binding=False):
 
 def complete(run_dir, store, output_dir=None):
     """Proof -> normal shared constructor -> immutable06. Never run a stage."""
-    from millefeuille.domain.clean_final import prepare, verify
     from millefeuille.domain.clean_cards import plan_export
+    from millefeuille.domain.clean_final import prepare, verify
     from millefeuille.domain.paper_intake import (
         clean_completion_result,
         publish_clean_completion,

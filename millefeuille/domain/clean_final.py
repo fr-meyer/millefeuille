@@ -1,12 +1,9 @@
-from millefeuille.credentials import credential_value
-
-"Clean-root one-paper selection, durable binding before taxonomy adoption."
-
 import os
-from millefeuille.clients.native_profile import configured_profile
 import sys
 
 from millefeuille.clients.decisions import MODEL, REQUEST_CAP, post_decision
+from millefeuille.clients.native_profile import configured_profile
+from millefeuille.credentials import credential_value
 from millefeuille.domain import clean_taxonomy as taxonomy
 from millefeuille.domain import decisions_classification as legacy
 from millefeuille.domain.clean_evidence import project
@@ -21,6 +18,8 @@ from millefeuille.domain.decisions_classification import (
 from millefeuille.domain.final_classification import CREATE, select
 from millefeuille.domain.final_durability import publish, reserve, sync
 from millefeuille.domain.final_taxonomy import install
+
+"Clean-root one-paper selection, durable binding before taxonomy adoption."
 
 
 def generation_preflight(executor=None):
@@ -322,12 +321,13 @@ async def execute(context, *, live=False, replay=False):
             "binding": context["binding"],
             "request_sha256": sha(context["payload"]),
         }
-    from millefeuille.domain.postrun_reuse import forbid_new_provider
     from millefeuille.domain.pipeline_resources import admit
+    from millefeuille.domain.postrun_reuse import forbid_new_provider
 
     forbid_new_provider()
-    from millefeuille.domain.pipeline_receipts import reserve_request, dispatch_reserved
     import json
+
+    from millefeuille.domain.pipeline_receipts import dispatch_reserved, reserve_request
 
     def admission():
         # Re-read pause, disk headroom and current policy for EACH hand-off.
@@ -442,6 +442,7 @@ def install_epoch(
     import fcntl
     import os
     import stat
+
     from millefeuille.domain import final_classification as classifier
     from millefeuille.domain import standalone_writeback as n
     from millefeuille.domain.final_durability import sync

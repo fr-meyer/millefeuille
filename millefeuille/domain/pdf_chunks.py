@@ -58,7 +58,10 @@ def read_original(path, cap=ORIGINAL_MAX_BYTES):
         "st_mtime_ns",
         "st_ctime_ns",
     )
-    identity = lambda s: tuple(getattr(s, f) for f in fields)
+
+    def identity(s):
+        return tuple(getattr(s, f) for f in fields)
+
     if not stat.S_ISREG(before.st_mode) or not 1 <= before.st_size <= cap:
         raise PDFChunkError("original-pdf-byte-limit-or-nonregular")
     fd = os.open(
@@ -644,6 +647,7 @@ def _extract_chunked_locked(
     resume=False,
 ):
     from datetime import UTC, datetime
+
     from millefeuille.clients.direct_mistral import (
         DirectOCRError,
         _extract_single,
@@ -732,10 +736,8 @@ def _extract_chunked_locked(
     for row, chunk_data in chunks:
         if retained_raw_bytes > RESPONSE_MAX_BYTES:
             raise DirectOCRError(
-
-                    "total chunk response budget reached; completed chunks reta"
-                    "ined, no retry"
-
+                "total chunk response budget reached; completed chunks reta"
+                "ined, no retry"
             )
         parent = base / "chunks" / f"{row['index']:04d}"
         run = parent / "direct-mistral"
@@ -773,10 +775,8 @@ def _extract_chunked_locked(
     )
     if len(raw) > RESPONSE_MAX_BYTES or len(fulltext) > RESPONSE_MAX_BYTES:
         raise DirectOCRError(
-
-                "combined OCR evidence exceeds bounded native output; chunk"
-                "s retained, no retry"
-
+            "combined OCR evidence exceeds bounded native output; chunk"
+            "s retained, no retry"
         )
     journal = _load(base / "reservation.json")
     evidence = {
@@ -911,6 +911,7 @@ def resume_paper_context(args, paper, selected):
 def extract_chunked(source, output_dir, data, plan, chunks, **options):
     """Serialize one retained original's chunk owner, never duplicate paid work."""
     import fcntl
+
     from millefeuille.clients.direct_mistral import DirectOCRError
     from millefeuille.domain.standalone_writeback import safe_path
 

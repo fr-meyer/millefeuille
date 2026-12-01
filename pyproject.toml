@@ -91,6 +91,12 @@ select = [
 ignore = [
 ]
 
+# Existing public control/status exceptions retain their type and wire identity.
+# These exact compatibility names are not operational Error types; keep N818
+# active for all other names (no glob or per-file exclusion).
+[tool.ruff.lint.pep8-naming]
+extend-ignore-names = ["ScientificUnresolved", "PaperIneligible", "Paused"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["millefeuille"]
 force-sort-within-sections = true

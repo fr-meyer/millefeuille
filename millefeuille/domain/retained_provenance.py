@@ -4,8 +4,6 @@ No retention execution, PDF restoration, cloud read, credential or network route
 All I/O is delegated to the selector's shared-budget anchored private reader.
 """
 
-from millefeuille.domain.protected_recovery import protected_value
-
 from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +11,7 @@ import re
 
 from millefeuille.domain import standalone_retention as retention
 from millefeuille.domain import standalone_writeback as n
+from millefeuille.domain.protected_recovery import protected_value
 
 FIELDS = (
     "run_id",

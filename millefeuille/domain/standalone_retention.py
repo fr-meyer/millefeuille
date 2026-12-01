@@ -15,6 +15,7 @@ import re
 import stat
 import tempfile
 
+from millefeuille.domain.pdf_chunks import ORIGINAL_MAX_BYTES
 from millefeuille.domain.standalone_writeback import (
     canonical,
     digest,
@@ -25,8 +26,6 @@ from millefeuille.domain.standalone_writeback import (
     save_new,
     sha,
 )
-
-from millefeuille.domain.pdf_chunks import ORIGINAL_MAX_BYTES
 
 PDF_CAP = ORIGINAL_MAX_BYTES
 SCHEMA = "millefeuille-standalone-retention/v1"

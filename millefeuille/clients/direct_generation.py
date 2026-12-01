@@ -7,6 +7,7 @@ not provider-observed. Credentials are environment-only; never API-key fallback.
 
 from __future__ import annotations
 
+from contextlib import contextmanager as _exact_contextmanager
 from contextlib import suppress
 import hashlib
 import json
@@ -19,6 +20,16 @@ import subprocess
 import sys
 import threading
 import time
+
+
+@_exact_contextmanager
+def _suppress_matching(exception_type):
+    """Match one except type exactly; never split a BaseExceptionGroup."""
+    try:
+        yield
+    except exception_type:
+        return
+
 
 SCHEMA = "millefeuille-direct-generation/v1"
 MODEL = "openai/gpt-6-astra"
@@ -385,10 +396,8 @@ def _generate(
     if any(x is not None for x in (_capture_token, _capture_fds, _budget_fds)):
         raise DirectGenerationError("Historical native descriptors are unavailable")
     if (pending_active() or _budget_fds is not None) and any(
-
-            os.environ.get(key)
-            for key in ("NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_AUDIT")
-
+        os.environ.get(key)
+        for key in ("NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_AUDIT")
     ):
         raise DirectGenerationError(
             "Unqualified active startup loader environment",
@@ -418,7 +427,7 @@ def _generate(
         timeout_seconds,
         task=request.get("task") if bridge.selected() else None,
     )
-    budget_argv = tuple(argv)
+    _retained_budget_argv = tuple(argv)
     wire = canonical(request)
     # Do not accidentally hand API-key credentials to a subscription-only adapter.
     env = {
@@ -439,8 +448,8 @@ def _generate(
     budget = None
     process = None
     reader = writer = None
-    capture = None
-    capture_entered = False
+    _retained_capture = None
+    _retained_capture_entered = False
     output = bytearray()
     io_stop = threading.Event()
     capture_deadline = time.monotonic() + timeout_seconds
@@ -553,10 +562,8 @@ def _generate(
             time.sleep(0.01)
         if process.returncode:
             diagnostic = {}
-            try:
+            with _suppress_matching(DirectGenerationError):
                 diagnostic = safe_diagnostic(strict_json(bytes(output)))
-            except DirectGenerationError:
-                pass
             raise DirectGenerationError(
                 "Executor failed; no automatic retry", diagnostic=diagnostic
             )

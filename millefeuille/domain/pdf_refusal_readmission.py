@@ -263,10 +263,10 @@ def plan(eligibility_ref, qualification_ref):
 
 
 def _context(reference, proposed, item_key):
+    from millefeuille.domain.deferred_final import source_pins
     from millefeuille.domain.parallel_stage_receipts import (
         verify_pdf_readmission_context,
     )
-    from millefeuille.domain.deferred_final import source_pins
 
     n.require(
         verify_pdf_readmission_context.__module__

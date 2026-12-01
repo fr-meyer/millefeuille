@@ -4,6 +4,7 @@ Reports/descriptors are data. Only observe under the current native root lock
 can mint the private transient observation. No scientific/provider/CLI replay.
 """
 
+from contextlib import contextmanager
 import copy
 import hashlib
 import json
@@ -14,7 +15,7 @@ import secrets
 import stat
 import subprocess
 import sys
-import time
+import time as time
 
 from millefeuille.domain import standalone_writeback as n
 
@@ -367,7 +368,7 @@ def _role_graph(
             "native-closed-pdf-context-links",
         )
         require(admission["path"] in files, "native-admission-in-census")
-        admission_value = _read(admission)
+        _retained_admission_value = _read(admission)
         parent = Path(admission["path"]).parent
         require(
             Path(admission["path"]).name == "ADMISSION-STARTED.json"
@@ -555,7 +556,9 @@ def _frozen(request, lock):
         except subprocess.TimeoutExpired:
             process.kill()
             process.communicate()
-            raise RuntimeError("native-terminal:bounded-readonly-frozen-reader-timeout")
+            raise RuntimeError(
+                "native-terminal:bounded-readonly-frozen-reader-timeout"
+            ) from None
         if process.returncode != 0:
             try:
                 denied = json.loads(stderr)
@@ -598,11 +601,11 @@ def _frozen(request, lock):
 
 def observe(args, library, roots, *, frozen_reader, root_owner_fd, planning=False):
     from millefeuille.domain import ordinary_mixed_resume as m
-    from millefeuille.domain.ordinary_continue import marker_identity, census
-    from millefeuille.domain.ordinary_batch import runtime_config, selection_bounds
-    from millefeuille.domain.tag_selection import _validate_frozen_selection
-    from millefeuille.domain.ordinary_retained import pin, ref, pin_directory
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.ordinary_batch import runtime_config, selection_bounds
+    from millefeuille.domain.ordinary_continue import census, marker_identity
+    from millefeuille.domain.ordinary_retained import pin, pin_directory
+    from millefeuille.domain.tag_selection import _validate_frozen_selection
 
     previous = n.safe_path(args.continue_invocation)
     root = n.safe_path(args.output_dir)
@@ -1050,8 +1053,8 @@ def reconcile(args, library, roots, *, root_owner_fd):
 
 def as_mixed_context(observation, report_reference, *, args, library):
     from millefeuille.domain import ordinary_mixed_resume as mixed
-    from millefeuille.domain.ordinary_retained import ref
     from millefeuille.domain.ordinary_batch import selection_bounds
+    from millefeuille.domain.ordinary_retained import ref
 
     revalidate(observation)
     report = observation.plan
@@ -1121,8 +1124,8 @@ def as_mixed_context(observation, report_reference, *, args, library):
 
 
 def materialize(observation, new_invocation):
-    from millefeuille.domain.ordinary_retained import ref, pin
     from millefeuille.domain.deferred_final import source_pins
+    from millefeuille.domain.ordinary_retained import pin, ref
 
     require(
         type(observation) is TerminalObservation
@@ -1297,9 +1300,6 @@ def terminal_barrier(guard, plan, members):
     }
 
 
-from contextlib import contextmanager
-
-
 @contextmanager
 def historical_reader_context(guard):
     if guard.get("stopped_terminal_closure") is None:
@@ -1344,9 +1344,9 @@ def terminal_plan_candidate(args):
 
 def plan(args, library, roots, *, root_owner_fd):
     """Actual --resume-plan route: same no-create lock, no credential dispatch."""
+    from millefeuille.cli.batch_process import terminal_readonly_plan_request
     from millefeuille.domain.native_terminal_reader import _source
     from millefeuille.domain.ordinary_mixed_resume import state_ref
-    from millefeuille.cli.batch_process import terminal_readonly_plan_request
 
     require(terminal_readonly_plan_request(args), "same-bounded-readonly-plan-mode")
     require(args.live is False and args.writeback is False, "readonly-plan-only")
@@ -1432,16 +1432,19 @@ def materialized_binding_plan(record, recipe, guard, source):
     """
     import copy
     import math
+
     from millefeuille.domain import parallel_stage_receipts as j
-    from millefeuille.domain.ordinary_retained import pin, ref
-    from millefeuille.domain.retained_native_metadata import qualify_source
+    from millefeuille.domain.ordinary_mixed_resume import (
+        RECORD,
+        STATE,
+    )
     from millefeuille.domain.ordinary_mixed_resume import (
         SCHEMA as MIXED_PLAN,
-        STATE,
-        RECORD,
     )
     from millefeuille.domain.ordinary_recipe_resume import _handoff
+    from millefeuille.domain.ordinary_retained import pin, ref
     from millefeuille.domain.postrun_reuse import _ref as state_ref
+    from millefeuille.domain.retained_native_metadata import qualify_source
 
     original = j.checked(record["diagnosis"])
     require(
@@ -1511,8 +1514,10 @@ def materialized_binding_plan(record, recipe, guard, source):
     )
     if nested_case:
         from millefeuille.domain.ordinary_nested_binding_resume import (
-            validate_closure as nested_validate,
             MODE as NESTED_MODE,
+        )
+        from millefeuille.domain.ordinary_nested_binding_resume import (
+            validate_closure as nested_validate,
         )
 
         require(
@@ -1530,8 +1535,10 @@ def materialized_binding_plan(record, recipe, guard, source):
     seeded_case = facts["schema"] == "millefeuille-native-stopped-six-seed-closure/v1"
     if seeded_case:
         from millefeuille.domain.ordinary_seeded_prefix_resume import (
-            validate_closure as validate_seeded_closure,
             MODE as SEEDED_MODE,
+        )
+        from millefeuille.domain.ordinary_seeded_prefix_resume import (
+            validate_closure as validate_seeded_closure,
         )
 
         require(

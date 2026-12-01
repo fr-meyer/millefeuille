@@ -1,12 +1,12 @@
 """Packaged public OpenClaw SDK science bridge, one completion/no fallback."""
 
-import os
+import os as os
 import sys
 
 from millefeuille.clients.direct_generation import (
-    DirectGenerationError,
     MODEL,
     SCHEMA,
+    DirectGenerationError,
     canonical,
     safe_diagnostic,
     strict_json,
@@ -25,7 +25,7 @@ def require(value, *, rule):
 
 
 def capabilities():
-    from millefeuille.domain.native_sdk_bridge import selected, PROFILE
+    from millefeuille.domain.native_sdk_bridge import PROFILE, selected
 
     if selected():
         return {

@@ -117,9 +117,10 @@ def _inherited_lock(request):
         "mtime_ns",
         "ctime_ns",
     )
-    custody = lambda status: {
-        field: str(getattr(status, "st_" + field)) for field in fields
-    }
+
+    def custody(status):
+        return {field: str(getattr(status, "st_" + field)) for field in fields}
+
     _require(
         custody(info) == custody(os.lstat(path)) == identity["custody"],
         "inherited-fd-path-full10-custody",
@@ -178,11 +179,11 @@ def _main():
         "pristine-whole-package-selection",
     )
     sys.path.insert(0, str(root))
-    from millefeuille.domain import parallel_stage_receipts as j
-    from millefeuille.domain import retained_native_metadata as metadata
-    from millefeuille.domain import ordinary_mixed_resume as mixed
     from millefeuille.domain import deferred_final as final
+    from millefeuille.domain import ordinary_mixed_resume as mixed
+    from millefeuille.domain import parallel_stage_receipts as j
     from millefeuille.domain import pdf_refusal_readmission as pdf
+    from millefeuille.domain import retained_native_metadata as metadata
 
     _require(final.source_pins() == pins, "native-own-samegen")
     guard = j.checked(request["guard"])
@@ -294,4 +295,4 @@ if __name__ == "__main__":
         ):
             failure["missing_field"] = error.args[0]
         sys.stderr.write(json.dumps(failure, sort_keys=True, separators=(",", ":")))
-        raise SystemExit(2)
+        raise SystemExit(2) from None

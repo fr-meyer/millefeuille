@@ -21,7 +21,7 @@ def _same_json_value(left, right):
         )
     if isinstance(left, list):
         return len(left) == len(right) and all(
-            _same_json_value(a, b) for a, b in zip(left, right)
+            _same_json_value(a, b) for a, b in zip(left, right, strict=False)
         )
     if type(left) is float:
         return (

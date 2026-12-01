@@ -1,11 +1,10 @@
 """Explicit CLI for one additive standalone note, never parent mutation."""
 
-from millefeuille.credentials import CredentialError, command_credential_scope
-
 import argparse
 import asyncio
 import json
 
+from millefeuille.credentials import CredentialError, command_credential_scope
 from millefeuille.domain import standalone_writeback as note
 from millefeuille.domain.standalone_writeback import execute
 from millefeuille.domain.standalone_writeback import prepare as legacy_prepare

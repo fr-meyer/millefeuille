@@ -11,8 +11,8 @@ from pathlib import Path
 import re
 import stat
 import time
-import unicodedata
 from types import MappingProxyType
+import unicodedata
 
 STAGES = MappingProxyType(
     {
@@ -565,6 +565,7 @@ def _native_worker_capability(item_capability, stage=None):
 def _borrow_worker_credentials(owner, lock, state, *, item_capability=None):
     """One generation; no owner view/descriptor is returned to the worker."""
     import threading
+
     from millefeuille.domain.parallel_item_scope import current_capability
 
     native = item_capability is not None
@@ -646,8 +647,8 @@ def worker_credential_scopes(owner):
     Native workers MUST carry a genuine ItemCapability, reverified per access;
     only a native publication capability can reach the owner's writeback stage.
     """
-    import threading
     from functools import partial
+    import threading
 
     if (
         owner is None
