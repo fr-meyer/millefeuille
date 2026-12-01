@@ -1,5 +1,9 @@
 """Idempotent immutable artifacts, explicitly not provider admission intents."""
 
+from contextlib import contextmanager
+import os
+import stat
+
 from millefeuille.domain import standalone_writeback as n
 
 
@@ -13,50 +17,97 @@ def save(path, value):
             n.save_new(path, value)
 
 
+@contextmanager
+def _admission_entries(root):
+    """One immutable owned directory, pinned without access-time effects."""
+    root = n.safe_path(root)
+    before = root.lstat()
+    n.require(
+        stat.S_ISDIR(before.st_mode)
+        and before.st_uid == os.getuid()
+        and not before.st_mode & 0o022
+    )
+    noatime = getattr(os, "O_NOATIME", 0)
+    n.require(type(noatime) is int and noatime > 0)
+    fields = (
+        "st_dev",
+        "st_ino",
+        "st_mode",
+        "st_uid",
+        "st_gid",
+        "st_nlink",
+        "st_size",
+        "st_atime_ns",
+        "st_mtime_ns",
+        "st_ctime_ns",
+    )
+
+    def identity(value):
+        return tuple(getattr(value, field) for field in fields)
+
+    fd = os.open(
+        root,
+        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | noatime,
+    )
+    try:
+        n.require(identity(before) == identity(os.fstat(fd)))
+        yield [root / name for name in sorted(os.listdir(fd))]
+    finally:
+        try:
+            n.require(
+                identity(before) == identity(os.fstat(fd)) == identity(root.lstat())
+            )
+        finally:
+            os.close(fd)
+
+
 def admission_records(request_path):
     """Validate durable admission chain; a dispatch reservation is ambiguous."""
     root = request_path.with_name(request_path.name + ".admission")
     if not root.exists():
         return []
-    paths = sorted(root.iterdir())
-    n.require(
-        [p.name for p in paths] == [f"{i:06d}.json" for i in range(1, len(paths) + 1)]
-    )
-    records = []
-    pin = n.sha(n.read_bytes(request_path))
-    for i, path in enumerate(paths, 1):
-        value = n.load(path)
+    with _admission_entries(root) as paths:
         n.require(
-            set(value) == {"schema", "request_sha256", "sequence", "state", "reason"}
+            [p.name for p in paths]
+            == [f"{i:06d}.json" for i in range(1, len(paths) + 1)]
         )
-        n.require(value["schema"] == "millefeuille-transport-admission/v1")
-        n.require(
-            value["request_sha256"] == pin
-            and type(value["sequence"]) is int
-            and value["sequence"] == i
-        )
-        if value["state"] == "PRE_DISPATCH_RECONCILED":
-            from millefeuille.domain.ordinary_ocr_continue import (
-                proof_path,
-                validate_adoption,
+        records = []
+        pin = n.sha(n.read_bytes(request_path))
+        for i, path in enumerate(paths, 1):
+            value = n.load(path)
+            n.require(
+                set(value)
+                == {"schema", "request_sha256", "sequence", "state", "reason"}
             )
+            n.require(value["schema"] == "millefeuille-transport-admission/v1")
+            n.require(
+                value["request_sha256"] == pin
+                and type(value["sequence"]) is int
+                and value["sequence"] == i
+            )
+            if value["state"] == "PRE_DISPATCH_RECONCILED":
+                from millefeuille.domain.ordinary_ocr_continue import (
+                    proof_path,
+                    validate_adoption,
+                )
 
-            n.require(i == 2 and records[-1]["state"] == "DISPATCH_RESERVED")
-            n.require(value["reason"] == "matched-native-sdk-request-validation")
-            validate_adoption(request_path, n.load(proof_path(request_path)))
+                n.require(i == 2 and records[-1]["state"] == "DISPATCH_RESERVED")
+                n.require(value["reason"] == "matched-native-sdk-request-validation")
+                validate_adoption(request_path, n.load(proof_path(request_path)))
+                records.append(value)
+                continue
+            n.require(value["state"] in {"NOT_STARTED", "DISPATCH_RESERVED"})
+            n.require(value["reason"] in {"Paused", "ResourceFloorError", "admitted"})
+            n.require(
+                (value["state"] == "DISPATCH_RESERVED")
+                == (value["reason"] == "admitted")
+            )
+            n.require(
+                not records
+                or records[-1]["state"] in {"NOT_STARTED", "PRE_DISPATCH_RECONCILED"}
+            )
             records.append(value)
-            continue
-        n.require(value["state"] in {"NOT_STARTED", "DISPATCH_RESERVED"})
-        n.require(value["reason"] in {"Paused", "ResourceFloorError", "admitted"})
-        n.require(
-            (value["state"] == "DISPATCH_RESERVED") == (value["reason"] == "admitted")
-        )
-        n.require(
-            not records
-            or records[-1]["state"] in {"NOT_STARTED", "PRE_DISPATCH_RECONCILED"}
-        )
-        records.append(value)
-    return records
+        return records
 
 
 def proven_not_started(request_path):

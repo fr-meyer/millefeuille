@@ -68,7 +68,7 @@
     "millefeuille/domain/pdf_chunks.py": "bc1090e85c8cb43fcff4f8ab4208134a1566bed1aa281ea15ed05f8661b7643e",
     "millefeuille/domain/pdf_refusal_readmission.py": "40637bb32c8b4f34b01302b64f4047a5bed45c401dec23c8cd7e9114b8e3cbef",
     "millefeuille/domain/pipeline_guards.py": "2ede15db1029eb4205b475bc24c6b43b06d8b0de1fbed64868e0552305bcf2aa",
-    "millefeuille/domain/pipeline_receipts.py": "a757d4403674d6c345f93960a3f1004ae5ec099b7231f149d433ea05e99cdcf4",
+    "millefeuille/domain/pipeline_receipts.py": "188e3b4e2c4bbe01d0e7cbdb92055991097378f80ba86f37f8e5ca56687dd2b8",
     "millefeuille/domain/pipeline_resources.py": "252d5ee878526384861928a1a19bc3444ef3358a092f8a17ef83118b784047b4",
     "millefeuille/domain/protected_recovery.py": "ae561409e7f3a2b0add3af20dcbd04d90d2a94b827604916e2881a3176abb31e",
     "millefeuille/domain/request_recovery.py": "1fbf4fa834b41e0de0c351440bacf9efb23b7c53e0369e7e538bf8841ed00e25",
