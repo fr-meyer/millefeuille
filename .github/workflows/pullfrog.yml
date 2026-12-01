@@ -1,0 +1,268 @@
+name: pullfrog
+run-name: Pullfrog finite main pilot / PR184
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: Native Pullfrog manual-mention service envelope only
+        type: string
+        required: true
+      name:
+        description: Native Pullfrog task name
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  id-token: write
+
+concurrency:
+  group: pullfrog-main-pilot-fr-meyer-millefeuille-184
+  cancel-in-progress: false
+
+jobs:
+  pullfrog:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository_id == '1132589595' &&
+      github.repository == 'fr-meyer/millefeuille' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'pullfrog[bot]' &&
+      github.actor_id == '226033991' &&
+      github.triggering_actor == 'pullfrog[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Admit exact native PR184 main-only pilot before provider
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request, urllib.error
+
+          def refuse(code):
+              raise SystemExit("PILOT_REFUSED:" + code)
+
+          def integer(value):
+              return type(value) is int and value > 0
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect)
+
+          def api(path):
+              if not path.startswith("/repos/fr-meyer/millefeuille/"):
+                  refuse("API_SCOPE")
+              request = urllib.request.Request("https://api.github.com" + path, headers={
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "finite-native-pullfrog-main-pilot",
+              })
+              try:
+                  with opener.open(request, timeout=20) as response:
+                      raw = response.read(1048577)
+                      if response.status != 200 or len(raw) > 1048576:
+                          refuse("API_RESPONSE")
+              except (OSError, urllib.error.HTTPError):
+                  refuse("API_UNCONFIRMED")
+              try:
+                  value = json.loads(raw)
+              except (ValueError, UnicodeError):
+                  refuse("API_JSON")
+              if not isinstance(value, dict):
+                  refuse("API_OBJECT")
+              return value
+
+          def repository(value):
+              return (isinstance(value, dict) and type(value.get("id")) is int
+                      and value["id"] == 1132589595
+                      and value.get("full_name") == "fr-meyer/millefeuille"
+                      and value.get("default_branch") == "main")
+
+          if (os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+                  or os.environ.get("GITHUB_REPOSITORY") != "fr-meyer/millefeuille"
+                  or os.environ.get("GITHUB_REPOSITORY_ID") != "1132589595"
+                  or os.environ.get("GITHUB_REF") != "refs/heads/main"
+                  or os.environ.get("GITHUB_WORKFLOW_REF") != "fr-meyer/millefeuille/.github/workflows/pullfrog.yml@refs/heads/main"
+                  or os.environ.get("GITHUB_ACTOR") != "pullfrog[bot]"
+                  or os.environ.get("GITHUB_ACTOR_ID") != "226033991"
+                  or os.environ.get("GITHUB_TRIGGERING_ACTOR") != "pullfrog[bot]"
+                  or os.environ.get("GITHUB_RUN_NUMBER") != "1"
+                  or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+              refuse("CONTEXT_OR_ONE_SHOT")
+          try:
+              with open(os.environ["GITHUB_EVENT_PATH"], "rb") as stream:
+                  raw = stream.read(262145)
+              if len(raw) > 262144:
+                  refuse("EVENT_SIZE")
+              event = json.loads(raw)
+          except (OSError, ValueError, UnicodeError):
+              refuse("EVENT_JSON")
+          sender = event.get("sender") or {}
+          if (not repository(event.get("repository"))
+                  or (sender.get("login"), sender.get("id"), sender.get("type"))
+                  != ("pullfrog[bot]", 226033991, "Bot")):
+              refuse("EVENT_REPOSITORY_OR_SENDER")
+          inputs = event.get("inputs")
+          if not isinstance(inputs, dict) or set(inputs) - {"prompt", "name"}:
+              refuse("INPUTS")
+          try:
+              payload = json.loads(inputs["prompt"])
+          except (KeyError, TypeError, ValueError):
+              refuse("NATIVE_ENVELOPE")
+          allowed = {"~pullfrog", "version", "type", "model", "modelExplicit", "prompt", "triggerer",
+                     "baseInstructions", "eventInstructions", "previousRunsNote", "event", "timeout",
+                     "effort", "debug", "progressComment", "checkRun", "generateSummary", "rollouts"}
+          if (not isinstance(payload, dict) or set(payload) - allowed
+                  or payload.get("~pullfrog") is not True
+                  or not isinstance(payload.get("version"), str)
+                  or re.fullmatch(r"0\.1\.(?:0|[1-9][0-9]{0,8})", payload["version"]) is None
+                  or payload.get("model") not in (None, "openai/gpt-6.2-sol")
+                  or payload.get("triggerer") != "mergeguez[bot]"
+                  or ("modelExplicit" in payload and type(payload["modelExplicit"]) is not bool)
+                  or not isinstance(payload.get("prompt"), str) or not payload["prompt"].strip()
+                  or len(payload["prompt"]) > 65536):
+              refuse("NATIVE_VERSION_MODEL_OR_TRIGGERER")
+          context = payload.get("event")
+          if (not isinstance(context, dict) or context.get("trigger") != "issue_comment_created"
+                  or context.get("issue_number") != 184 or type(context.get("issue_number")) is not int
+                  or context.get("is_pr") is not True or context.get("comment_type") != "issue"
+                  or not integer(context.get("comment_id"))):
+              refuse("NATIVE_PR184_MENTION_ONLY")
+          for key in ("prompt", "baseInstructions", "eventInstructions", "previousRunsNote"):
+              text = payload.get(key)
+              if text is not None and (not isinstance(text, str) or re.search(
+                      r"(?<!\w)--(?:model|auto|router|agent|claude|codex|opencode|sol|astra|terra|luna|opus|sonnet|haiku|gpt|o[134]|gemini|kimi|grok|xrepo)(?:[\s=\-]|$)", text, re.I)):
+                  refuse("PROMPT_MODEL_OR_ROUTE_FLAGS")
+          comment = api("/repos/fr-meyer/millefeuille/issues/comments/" + str(context["comment_id"]))
+          author = comment.get("user") or {}
+          if (comment.get("id") != context["comment_id"]
+                  or comment.get("issue_url") != "https://api.github.com/repos/fr-meyer/millefeuille/issues/184"
+                  or (author.get("login"), author.get("id"), author.get("type")) != ("mergeguez[bot]", 285669409, "Bot")
+                  or comment.get("performed_via_github_app", {}).get("slug") != "mergeguez"
+                  or comment.get("created_at") != comment.get("updated_at")):
+              refuse("APPROVED_COMMENT_IDENTITY")
+          body = comment.get("body")
+          pattern = (r"@pullfrog review this\n\nPullfrog main-only pilot for fr-meyer/millefeuille#184\n"
+                     r"Base: main\nHead: ([0-9a-f]{40})\nModel: openai/gpt-6\.2-sol\n"
+                     r"Review only\. Do not approve, push, merge, change settings, or switch model/provider\.\n?")
+          match = re.fullmatch(pattern, body) if isinstance(body, str) else None
+          if match is None:
+              refuse("APPROVED_COMMENT_BODY")
+          head = match.group(1)
+          if head in {"0" * 40, "20b8cee9a139df77972b6280a9604a225ed50964"}:
+              refuse("STALE_OR_ZERO_HEAD")
+          if context.get("body") not in (None, body):
+              refuse("COMMENT_BODY_DRIFT")
+          pr = api("/repos/fr-meyer/millefeuille/pulls/184")
+          main = api("/repos/fr-meyer/millefeuille/git/ref/heads/main")
+          base = pr.get("base") or {}
+          actual_head = pr.get("head") or {}
+          main_sha = (main.get("object") or {}).get("sha")
+          if (pr.get("number") != 184 or pr.get("state") != "open" or pr.get("draft") is not False
+                  or pr.get("merged") is not False or pr.get("merged_at") is not None
+                  or not repository(base.get("repo")) or not repository(actual_head.get("repo"))
+                  or base.get("ref") != "main" or base.get("sha") != main_sha
+                  or not isinstance(main_sha, str) or re.fullmatch("[0-9a-f]{40}", main_sha) is None
+                  or actual_head.get("sha") != head
+                  or context.get("branch") not in (None, actual_head.get("ref"))):
+              refuse("ACTUAL_MAIN_HEAD_OR_REPOSITORY")
+          # A native optional pull_request context may be sent, but is NOT required/invented.
+          embedded = context.get("pull_request")
+          if embedded is not None and (not isinstance(embedded, dict)
+                  or embedded.get("number") != 184
+                  or (embedded.get("head") or {}).get("sha") != head
+                  or (embedded.get("base") or {}).get("ref") != "main"):
+              refuse("OPTIONAL_NATIVE_PR_DRIFT")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("head=" + head + "\nbase=" + main_sha + "\ncomment=" + str(context["comment_id"]) + "\n")
+          print("Native PR184 main/head/comment admission succeeded; no provider invoked by this step.")
+          PY
+      - name: Check out only the admitted trusted main base SHA
+        uses: actions/checkout@d234f3406e0a029305c12b431503260a03284efe # v6, existing reviewed pin
+        with:
+          ref: ${{ steps.admit.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Final current-main/head and checkout admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ steps.admit.outputs.head }}
+          EXPECTED_BASE: ${{ steps.admit.outputs.base }}
+          EXPECTED_COMMENT: ${{ steps.admit.outputs.comment }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, urllib.request, urllib.error
+
+          def stop():
+              raise SystemExit("PILOT_REFUSED:FINAL_CURRENT_MAIN_HEAD_CHECKOUT")
+          head, base = os.environ["EXPECTED_HEAD"], os.environ["EXPECTED_BASE"]
+          if re.fullmatch("[0-9a-f]{40}", head) is None or re.fullmatch("[0-9a-f]{40}", base) is None:
+              stop()
+          if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != base:
+              stop()
+          if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"]):
+              stop()
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect)
+          def get(path):
+              request = urllib.request.Request("https://api.github.com/repos/fr-meyer/millefeuille/" + path, headers={
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "finite-native-pullfrog-main-pilot"})
+              try:
+                  with opener.open(request, timeout=20) as response:
+                      raw = response.read(1048577)
+                      if response.status != 200 or len(raw) > 1048576:
+                          stop()
+                  result = json.loads(raw)
+                  if not isinstance(result, dict):
+                      stop()
+                  return result
+              except (OSError, ValueError, urllib.error.HTTPError):
+                  stop()
+          pr = get("pulls/184")
+          b, h = pr.get("base") or {}, pr.get("head") or {}
+          for item in (b, h):
+              repo = item.get("repo") or {}
+              if repo.get("id") != 1132589595 or repo.get("full_name") != "fr-meyer/millefeuille" or repo.get("default_branch") != "main":
+                  stop()
+          comment = get("issues/comments/" + os.environ["EXPECTED_COMMENT"])
+          author = comment.get("user") or {}
+          if (pr.get("number") != 184 or pr.get("state") != "open" or pr.get("draft") is not False
+                  or pr.get("merged") is not False or b.get("ref") != "main" or b.get("sha") != base or h.get("sha") != head
+                  or (get("git/ref/heads/main").get("object") or {}).get("sha") != base
+                  or comment.get("id") != int(os.environ["EXPECTED_COMMENT"])
+                  or comment.get("issue_url") != "https://api.github.com/repos/fr-meyer/millefeuille/issues/184"
+                  or (author.get("login"), author.get("id"), author.get("type")) != ("mergeguez[bot]", 285669409, "Bot")
+                  or comment.get("created_at") != comment.get("updated_at")
+                  or "\nHead: " + head + "\n" not in str(comment.get("body"))):
+              stop()
+          print("Exact current main/head and trusted-base startup checkout rechecked immediately before native action.")
+          PY
+      - name: Native Pullfrog full-source-frozen review only
+        uses: pullfrog/pullfrog@3207e8e5d5908a538e44a1ccf36ef9e14002e400 # official 0.1.152 full source
+        env:
+          PULLFROG_FORCE_LOCAL_CLI: '1'
+          # Official fixed BYOK pin also disables native Router/trial fallback.
+          # Same approved repo model; never sourced from prompt or caller input.
+          PULLFROG_MODEL: openai/gpt-6.2-sol
+        with:
+          prompt: ${{ inputs.prompt }}
+          model: openai/gpt-6.2-sol
+          timeout: 20m
+          push: disabled
+          shell: restricted
+          progress_comments: disabled

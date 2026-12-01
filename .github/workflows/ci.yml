@@ -50,7 +50,9 @@ jobs:
   release:
     name: python-semantic-release
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Bootstrap safety: no release admission, independent of synthetic merge messages.
+    # Re-enabling releases requires a separately reviewed exact change.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     concurrency:
       group: millefeuille-release
