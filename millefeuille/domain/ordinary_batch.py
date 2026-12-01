@@ -18,33 +18,49 @@ from millefeuille.domain.batch_reporting import cleanup_counts, publication_succ
 from millefeuille.utils.progress import native_progress
 
 
-
 def verify_reported_publications(items, continuation):
     """Independently verify reported receipts with their authenticated readers."""
     from millefeuille.domain.deferred_final import verify_completed
     from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
 
-    checkpoints = {} if continuation is None else continuation.get("final_checkpoint", {})
+    checkpoints = (
+        {} if continuation is None else continuation.get("final_checkpoint", {})
+    )
     for item in items:
         if not publication_success(item["status"]):
             continue
-        checkpoint = checkpoints.get(item['item_key'])
-        if item.get('native_stage_receipt') is not None:
+        checkpoint = checkpoints.get(item["item_key"])
+        if item.get("native_stage_receipt") is not None:
             from millefeuille.domain.parallel_stage_receipts import verify
-            from millefeuille.domain.parallel_native_stages import verify_native_readback
-            receipt = verify(item['native_stage_receipt'])
-            n.require(receipt['item_key'] == item['item_key'] and receipt['next_stage'] is None)
-            readback = receipt if receipt['stage'] == 'readback' else verify(receipt['predecessor'])
-            n.require(readback['stage'] == 'readback')
-            verify_native_readback(readback['evidence']['publication'], readback['evidence']['readback'])
-            if checkpoint is not None and checkpoint.get('mode') == 'completed-preserved':
-                n.require(checkpoint['science_receipt'] == item['science_receipt'])
+            from millefeuille.domain.parallel_native_stages import (
+                verify_native_readback,
+            )
+
+            receipt = verify(item["native_stage_receipt"])
+            n.require(
+                receipt["item_key"] == item["item_key"]
+                and receipt["next_stage"] is None
+            )
+            readback = (
+                receipt
+                if receipt["stage"] == "readback"
+                else verify(receipt["predecessor"])
+            )
+            n.require(readback["stage"] == "readback")
+            verify_native_readback(
+                readback["evidence"]["publication"], readback["evidence"]["readback"]
+            )
+            if (
+                checkpoint is not None
+                and checkpoint.get("mode") == "completed-preserved"
+            ):
+                n.require(checkpoint["science_receipt"] == item["science_receipt"])
                 verify_completed_checkpoint(checkpoint)
-        elif checkpoint is not None and checkpoint.get('mode') == 'completed-preserved':
-            n.require(checkpoint['completed_reference'] == item['final_receipt'])
+        elif checkpoint is not None and checkpoint.get("mode") == "completed-preserved":
+            n.require(checkpoint["completed_reference"] == item["final_receipt"])
             verify_completed_checkpoint(checkpoint)
         else:
-            verify_completed(item['final_receipt'])
+            verify_completed(item["final_receipt"])
 
 
 def validate_options(args):
@@ -59,50 +75,120 @@ def validate_options(args):
     n.require(not args.live or args.writeback)
     n.require(not getattr(args, "legacy_analysis_only", False))
     n.require(not getattr(args, "defer_final", False))
-    from millefeuille.cli.batch_process import terminal_readonly_plan_request, pre_handoff_denial_request
-    if any(getattr(args,name,None) is not None for name in ('resume_pre_handoff_denial','resume_pre_handoff_denial_sha256')):
+    from millefeuille.cli.batch_process import (
+        terminal_readonly_plan_request,
+        pre_handoff_denial_request,
+    )
+
+    if any(
+        getattr(args, name, None) is not None
+        for name in ("resume_pre_handoff_denial", "resume_pre_handoff_denial_sha256")
+    ):
         n.require(pre_handoff_denial_request(args))
     terminal_readonly = terminal_readonly_plan_request(args)
-    metadata = getattr(args,'resume_metadata_only',False)
-    metadata_details = [getattr(args,name,None) for name in ('resume_metadata_guard_sha256','resume_metadata_record_sha256','resume_metadata_recipe_sha256','resume_metadata_source')]
+    metadata = getattr(args, "resume_metadata_only", False)
+    metadata_details = [
+        getattr(args, name, None)
+        for name in (
+            "resume_metadata_guard_sha256",
+            "resume_metadata_record_sha256",
+            "resume_metadata_recipe_sha256",
+            "resume_metadata_source",
+        )
+    ]
     n.require(type(metadata) is bool)
     if not terminal_readonly:
-        n.require(all(value is not None for value in metadata_details) if metadata else all(value is None for value in metadata_details))
+        n.require(
+            all(value is not None for value in metadata_details)
+            if metadata
+            else all(value is None for value in metadata_details)
+        )
     if metadata:
         n.require(args.continue_invocation is not None)
-        n.require(not getattr(args,'resume_recipe_before_metadata',False) and not getattr(args,'resume_bootstrap_before_metadata',False))
-        n.require(all(type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value) for value in metadata_details[:3]))
-        n.require(getattr(args,'resume_baseline_input',None) is None and getattr(args,'resume_baseline_sha256',None) is None)
-    custody_input = getattr(args,'resume_metadata_custody_input',None)
-    custody_digest = getattr(args,'resume_metadata_custody_sha256',None)
-    n.require((custody_input is not None and type(custody_digest) is str and len(custody_digest) == 64 and all(c in '0123456789abcdef' for c in custody_digest)) if metadata else custody_input is None and custody_digest is None)
-    recipe_recovery = getattr(args, 'resume_recipe_before_metadata', False)
-    recipe_detail = [getattr(args, name, None) for name in (
-        'resume_recipe_guard_sha256', 'resume_recipe_record_sha256',
-        'resume_recipe_sha256', 'resume_recipe_source')]
+        n.require(
+            not getattr(args, "resume_recipe_before_metadata", False)
+            and not getattr(args, "resume_bootstrap_before_metadata", False)
+        )
+        n.require(
+            all(
+                type(value) is str
+                and len(value) == 64
+                and all(c in "0123456789abcdef" for c in value)
+                for value in metadata_details[:3]
+            )
+        )
+        n.require(
+            getattr(args, "resume_baseline_input", None) is None
+            and getattr(args, "resume_baseline_sha256", None) is None
+        )
+    custody_input = getattr(args, "resume_metadata_custody_input", None)
+    custody_digest = getattr(args, "resume_metadata_custody_sha256", None)
+    n.require(
+        (
+            custody_input is not None
+            and type(custody_digest) is str
+            and len(custody_digest) == 64
+            and all(c in "0123456789abcdef" for c in custody_digest)
+        )
+        if metadata
+        else custody_input is None and custody_digest is None
+    )
+    recipe_recovery = getattr(args, "resume_recipe_before_metadata", False)
+    recipe_detail = [
+        getattr(args, name, None)
+        for name in (
+            "resume_recipe_guard_sha256",
+            "resume_recipe_record_sha256",
+            "resume_recipe_sha256",
+            "resume_recipe_source",
+        )
+    ]
     n.require(type(recipe_recovery) is bool)
-    n.require(all(value is not None for value in recipe_detail) if recipe_recovery
-              else all(value is None for value in recipe_detail))
+    n.require(
+        all(value is not None for value in recipe_detail)
+        if recipe_recovery
+        else all(value is None for value in recipe_detail)
+    )
     if recipe_recovery:
-        n.require(not getattr(args, 'resume_bootstrap_before_metadata', False))
+        n.require(not getattr(args, "resume_bootstrap_before_metadata", False))
         n.require(args.continue_invocation is not None)
-        digest = getattr(args, 'resume_source_sha256', None)
-        n.require(type(digest) is str and len(digest) == 64 and
-                  all(c in '0123456789abcdef' for c in digest))
-        n.require(getattr(args, 'resume_baseline_input', None) is None and
-                  getattr(args, 'resume_baseline_sha256', None) is None)
-    bootstrap = getattr(args, 'resume_bootstrap_before_metadata', False)
-    detail = [getattr(args, name, None) for name in (
-        'resume_bootstrap_guard_sha256', 'resume_bootstrap_record_sha256', 'resume_bootstrap_source')]
+        digest = getattr(args, "resume_source_sha256", None)
+        n.require(
+            type(digest) is str
+            and len(digest) == 64
+            and all(c in "0123456789abcdef" for c in digest)
+        )
+        n.require(
+            getattr(args, "resume_baseline_input", None) is None
+            and getattr(args, "resume_baseline_sha256", None) is None
+        )
+    bootstrap = getattr(args, "resume_bootstrap_before_metadata", False)
+    detail = [
+        getattr(args, name, None)
+        for name in (
+            "resume_bootstrap_guard_sha256",
+            "resume_bootstrap_record_sha256",
+            "resume_bootstrap_source",
+        )
+    ]
     n.require(type(bootstrap) is bool)
-    n.require(all(value is not None for value in detail) if bootstrap else all(value is None for value in detail))
+    n.require(
+        all(value is not None for value in detail)
+        if bootstrap
+        else all(value is None for value in detail)
+    )
     if bootstrap:
         n.require(args.continue_invocation is not None)
-        digest = getattr(args, 'resume_source_sha256', None)
-        n.require(type(digest) is str and len(digest) == 64 and
-                  all(c in '0123456789abcdef' for c in digest))
-        n.require(getattr(args, 'resume_baseline_input', None) is None and
-                  getattr(args, 'resume_baseline_sha256', None) is None)
+        digest = getattr(args, "resume_source_sha256", None)
+        n.require(
+            type(digest) is str
+            and len(digest) == 64
+            and all(c in "0123456789abcdef" for c in digest)
+        )
+        n.require(
+            getattr(args, "resume_baseline_input", None) is None
+            and getattr(args, "resume_baseline_sha256", None) is None
+        )
     n.require(
         not any(
             getattr(args, key, None)
@@ -175,42 +261,70 @@ def operator_config(args, library):
 def runtime_config(args, library, *, intent=None):
     """Project validated ORIGINAL-intent runtime bounds before guard capture."""
     config = operator_config(args, library)
-    for field in ('batch_size', 'concurrency'):
+    for field in ("batch_size", "concurrency"):
         value = getattr(args, field)
         n.require(type(value) is int and value > 0)
         if intent is not None:
             n.require(intent[field] == value)
     n.require(args.concurrency <= args.batch_size <= args.max_items)
-    return {**config, 'batch_size': args.batch_size, 'concurrency': args.concurrency,
-            'stage_scheduler': 'parallel-eventual-taxonomy/v1',
-            'review_concurrency': args.concurrency}
+    return {
+        **config,
+        "batch_size": args.batch_size,
+        "concurrency": args.concurrency,
+        "stage_scheduler": "parallel-eventual-taxonomy/v1",
+        "review_concurrency": args.concurrency,
+    }
 
 
-def native_pdf_inputs(args, intent_ref, selection_ref, passive, *, terminal_observation=None):
+def native_pdf_inputs(
+    args, intent_ref, selection_ref, passive, *, terminal_observation=None
+):
     """Authenticate actual immutable PDF input before an irreversible handoff."""
     from millefeuille.domain.parallel_stage_receipts import checked
-    path = getattr(args, 'pdf_readmission_plan', None)
-    digest = getattr(args, 'pdf_readmission_plan_sha256', None)
+
+    path = getattr(args, "pdf_readmission_plan", None)
+    digest = getattr(args, "pdf_readmission_plan_sha256", None)
     n.require((path is None) == (digest is None))
     if path is None:
         return None, set()
-    n.require(type(digest) is str and len(digest) == 64 and
-              all(c in '0123456789abcdef' for c in digest))
-    reference = {'path': str(n.safe_path(path)), 'sha256': digest}
+    n.require(
+        type(digest) is str
+        and len(digest) == 64
+        and all(c in "0123456789abcdef" for c in digest)
+    )
+    reference = {"path": str(n.safe_path(path)), "sha256": digest}
     proposed = checked(reference)  # actual fixed0600 reader; never relax it
-    n.require(proposed['intent'] == intent_ref and proposed['selection'] == selection_ref)
+    n.require(
+        proposed["intent"] == intent_ref and proposed["selection"] == selection_ref
+    )
     if terminal_observation is not None:
         from millefeuille.domain.ordinary_stopped_terminal import revalidate
+
         revalidate(terminal_observation)
         facts = terminal_observation.facts
-        n.require(facts['pdf_plan'] == reference and facts['intent'] == intent_ref and facts['selection'] == selection_ref)
-        n.require(set(proposed['required_admission_keys']) == set(facts['historical_admissions']) <= set(facts['passive_keys']))
+        n.require(
+            facts["pdf_plan"] == reference
+            and facts["intent"] == intent_ref
+            and facts["selection"] == selection_ref
+        )
+        n.require(
+            set(proposed["required_admission_keys"])
+            == set(facts["historical_admissions"])
+            <= set(facts["passive_keys"])
+        )
         return reference, set()
-    candidates = proposed['required_admission_keys']
+    candidates = proposed["required_admission_keys"]
     n.require(type(candidates) is list and all(type(key) is str for key in candidates))
-    n.require(len(candidates) == len(set(candidates)) and set(candidates) <= set(passive))
-    n.require(all(passive[key]['status'] == 'ineligible-before-provider' and
-                  passive[key].get('outcome') != 'UNKNOWN' for key in candidates))
+    n.require(
+        len(candidates) == len(set(candidates)) and set(candidates) <= set(passive)
+    )
+    n.require(
+        all(
+            passive[key]["status"] == "ineligible-before-provider"
+            and passive[key].get("outcome") != "UNKNOWN"
+            for key in candidates
+        )
+    )
     return reference, set(candidates)
 
 
@@ -268,29 +382,56 @@ _NATIVE_ROOT_LOCKS = {}
 
 def _native_lock_custody(info):
     # This fixed-operation observation includes atime as well as native FULL9.
-    fields = ('dev', 'ino', 'mode', 'nlink', 'uid', 'gid', 'size',
-              'atime_ns', 'mtime_ns', 'ctime_ns')
-    return {field: str(getattr(info, 'st_' + field)) for field in fields}
+    fields = (
+        "dev",
+        "ino",
+        "mode",
+        "nlink",
+        "uid",
+        "gid",
+        "size",
+        "atime_ns",
+        "mtime_ns",
+        "ctime_ns",
+    )
+    return {field: str(getattr(info, "st_" + field)) for field in fields}
 
 
 def native_root_lock_identity(fd, root):
     import stat
     from millefeuille.domain.parallel_stage_receipts import _actor
+
     n.require(type(fd) is int and fd in _NATIVE_ROOT_LOCKS)
     value = _NATIVE_ROOT_LOCKS[fd]
-    path = Path(root) / 'parallel-stage-owner.lock'
-    n.require(value['root'] == str(Path(root)) and value['actor'] == _actor())
+    path = Path(root) / "parallel-stage-owner.lock"
+    n.require(value["root"] == str(Path(root)) and value["actor"] == _actor())
     info, named = os.fstat(fd), os.lstat(path)
-    n.require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
-              info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600 and
-              info.st_size == 0)
-    n.require(_native_lock_custody(info) == _native_lock_custody(named) == value['custody'])
-    detail = Path('/proc/self/fdinfo/' + str(fd)).read_text()
-    n.require(any('FLOCK' in line and 'WRITE' in line and str(os.getpid()) in line.split()
-                  for line in detail.splitlines() if line.startswith('lock:')))
-    return {'dev': value['custody']['dev'], 'ino': value['custody']['ino'],
-            'actor': dict(value['actor']), 'path': str(path),
-            'custody': dict(value['custody']), 'observational': value['observational']}
+    n.require(
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and info.st_uid == os.geteuid()
+        and stat.S_IMODE(info.st_mode) == 0o600
+        and info.st_size == 0
+    )
+    n.require(
+        _native_lock_custody(info) == _native_lock_custody(named) == value["custody"]
+    )
+    detail = Path("/proc/self/fdinfo/" + str(fd)).read_text()
+    n.require(
+        any(
+            "FLOCK" in line and "WRITE" in line and str(os.getpid()) in line.split()
+            for line in detail.splitlines()
+            if line.startswith("lock:")
+        )
+    )
+    return {
+        "dev": value["custody"]["dev"],
+        "ino": value["custody"]["ino"],
+        "actor": dict(value["actor"]),
+        "path": str(path),
+        "custody": dict(value["custody"]),
+        "observational": value["observational"],
+    }
 
 
 @contextmanager
@@ -303,7 +444,7 @@ def root_lock(root, *, create=True):
     """
     n.require(type(create) is bool)
     root = Path(root)
-    path = root / 'parallel-stage-owner.lock'
+    path = root / "parallel-stage-owner.lock"
     before = None if create else _native_lock_custody(os.lstat(path))
     flags = os.O_NOFOLLOW | os.O_NOATIME | os.O_CLOEXEC | os.O_NONBLOCK
     if create:
@@ -313,11 +454,16 @@ def root_lock(root, *, create=True):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         from millefeuille.domain.parallel_stage_receipts import _actor
+
         custody = _native_lock_custody(os.fstat(fd))
         if not create:
             n.require(custody == before)
-        _NATIVE_ROOT_LOCKS[fd] = {'root': str(root), 'custody': custody,
-                                 'actor': _actor(), 'observational': not create}
+        _NATIVE_ROOT_LOCKS[fd] = {
+            "root": str(root),
+            "custody": custody,
+            "actor": _actor(),
+            "observational": not create,
+        }
         native_root_lock_identity(fd, root)
         try:
             yield fd
@@ -340,7 +486,13 @@ def full_report(config, items, report_module):
             if not runs:
                 continue
             n.require(len(runs) == 1)
-            observations[key] = report_module.native_paper(item['native_stage_receipt'], store=Path(config['taxonomy_store']))                 if item.get('native_stage_receipt') is not None else report_module.paper(runs[0], store=Path(config['taxonomy_store']))
+            observations[key] = (
+                report_module.native_paper(
+                    item["native_stage_receipt"], store=Path(config["taxonomy_store"])
+                )
+                if item.get("native_stage_receipt") is not None
+                else report_module.paper(runs[0], store=Path(config["taxonomy_store"]))
+            )
         except Exception as error:
             errors[key] = {
                 "status": "reporting-unavailable",
@@ -394,16 +546,23 @@ def execute(args):
 
     _normal_stage_scope(_root(n.safe_path(args.output_dir)))
     roots = declared_roots(args, library)
-    if getattr(args, 'resume_plan', None) is not None:
+    if getattr(args, "resume_plan", None) is not None:
         native_progress("startup", "started", stage="readonly-plan")
         from millefeuille.domain.ordinary_mixed_resume import plan
+
         root = n.safe_path(args.output_dir)
-        n.require((root / 'parallel-stage-owner.lock').is_file())
+        n.require((root / "parallel-stage-owner.lock").is_file())
         with root_lock(root, create=False) as root_owner_fd:
-            from millefeuille.domain.ordinary_stopped_terminal import terminal_plan_candidate, plan as terminal_plan
+            from millefeuille.domain.ordinary_stopped_terminal import (
+                terminal_plan_candidate,
+                plan as terminal_plan,
+            )
             from millefeuille.cli.batch_process import terminal_readonly_plan_request
+
             if terminal_readonly_plan_request(args):
-                n.require(terminal_plan_candidate(args))  # mismatched source NEVER falls through
+                n.require(
+                    terminal_plan_candidate(args)
+                )  # mismatched source NEVER falls through
                 return terminal_plan(args, library, roots, root_owner_fd=root_owner_fd)
             return plan(args, library, roots, root_owner_fd=root_owner_fd)
     with ExitStack() as ownership:
@@ -419,32 +578,51 @@ def execute(args):
             # Own namespace creation precedes the ONE original selection census.
             # Keep this lock through credential closure, worker drain and finals.
             native_progress("startup", "started", stage="root-lock")
-            root_owner_fd = ownership.enter_context(root_lock(
-                root, create=getattr(args, 'continue_invocation', None) is None))
+            root_owner_fd = ownership.enter_context(
+                root_lock(
+                    root, create=getattr(args, "continue_invocation", None) is None
+                )
+            )
             native_progress("startup", "completed", stage="root-lock")
         from millefeuille.domain import ordinary_nested_binding_resume as nested
+
         if nested.candidate(args):
             nested.prepare_inputs(args)
             if not args.pre_effect_reconciliation:
-                nested.prepare_live_plan(args,library,roots,root_owner_fd=root_owner_fd)
+                nested.prepare_live_plan(
+                    args, library, roots, root_owner_fd=root_owner_fd
+                )
         requested = getattr(args, "continue_invocation", None) is not None
         n.require(
             requested == (getattr(args, "pre_effect_reconciliation", None) is not None)
         )
         if requested:
             n.require(args.live and args.writeback)
-            from millefeuille.domain.ordinary_continue import json_reference, reconcile, state_ref
-            from millefeuille.domain.pipeline_guards import create_pause, marker_identity
+            from millefeuille.domain.ordinary_continue import (
+                json_reference,
+                reconcile,
+                state_ref,
+            )
+            from millefeuille.domain.pipeline_guards import (
+                create_pause,
+                marker_identity,
+            )
 
             owner = None
             if getattr(args, "resume_metadata_only", False) or nested.candidate(args):
                 early_plan = json_reference(state_ref(args.pre_effect_reconciliation))
-                if early_plan.get("metadata_only_recovery", {}).get("schema") in ("millefeuille-native-stopped-six-seed-recovery/v1",
-                        "millefeuille-native-nested-first-binding-recovery/v1"):
+                if early_plan.get("metadata_only_recovery", {}).get("schema") in (
+                    "millefeuille-native-stopped-six-seed-recovery/v1",
+                    "millefeuille-native-nested-first-binding-recovery/v1",
+                ):
                     # This lane already has an exact native stop. The schema only
                     # selects metadata preparation, never cold-proof acceptance.
                     n.require(marker_identity(root / "PAUSE") == early_plan["pause"])
-                    owner = ownership.enter_context(command_credential_scope(args, "process", _defer_metadata_pin=True))
+                    owner = ownership.enter_context(
+                        command_credential_scope(
+                            args, "process", _defer_metadata_pin=True
+                        )
+                    )
                     n.require(owner is not None)
                     native_progress("startup", "started", stage="credential-metadata")
                     owner.prepare_generation()  # Metadata/FDs only, no stage values.
@@ -452,37 +630,68 @@ def execute(args):
             native_progress("startup", "started", stage="reconciliation")
             continuation = reconcile(args, library, roots, root_owner_fd=root_owner_fd)
             native_progress("startup", "completed", stage="reconciliation")
-            if continuation.get('mixed_plan',{}).get('terminal_recovery') is not None:
-                from millefeuille.domain.retained_native_metadata import historical_sources
-                ownership.enter_context(historical_sources(continuation['mixed_plan']['terminal_recovery']['facts']['reader_descriptors']))
+            if continuation.get("mixed_plan", {}).get("terminal_recovery") is not None:
+                from millefeuille.domain.retained_native_metadata import (
+                    historical_sources,
+                )
+
+                ownership.enter_context(
+                    historical_sources(
+                        continuation["mixed_plan"]["terminal_recovery"]["facts"][
+                            "reader_descriptors"
+                        ]
+                    )
+                )
             if getattr(args, "resume_metadata_only", False) or nested.candidate(args):
-                from millefeuille.domain.retained_native_metadata import historical_sources
+                from millefeuille.domain.retained_native_metadata import (
+                    historical_sources,
+                )
                 from millefeuille.domain.ordinary_metadata_resume import normalize_stop
+
                 recovery = continuation["mixed_plan"]["metadata_only_recovery"]
-                if recovery["schema"] not in ('millefeuille-native-nested-first-binding-recovery/v1',
-                                             'millefeuille-native-post-first-binding-recovery/v1',
-                                             'millefeuille-native-stopped-six-seed-recovery/v1'):
-                    ownership.enter_context(historical_sources([recovery["historical_source"]]))
+                if recovery["schema"] not in (
+                    "millefeuille-native-nested-first-binding-recovery/v1",
+                    "millefeuille-native-post-first-binding-recovery/v1",
+                    "millefeuille-native-stopped-six-seed-recovery/v1",
+                ):
+                    ownership.enter_context(
+                        historical_sources([recovery["historical_source"]])
+                    )
                 # Post-binding keeps the authenticated full terminal reader chain
                 # already installed above, not the historical F7 singleton.
                 native_progress("startup", "started", stage="stop-normalization")
-                normalize_stop(continuation)  # AFTER full cold proof, BEFORE stage secrets
+                normalize_stop(
+                    continuation
+                )  # AFTER full cold proof, BEFORE stage secrets
                 native_progress("startup", "completed", stage="stop-normalization")
-            from millefeuille.domain.ordinary_mixed_resume import validate_passive_context
+            from millefeuille.domain.ordinary_mixed_resume import (
+                validate_passive_context,
+            )
+
             native_progress("startup", "started", stage="passive-validation")
             validate_passive_context(continuation)
             native_progress("startup", "completed", stage="passive-validation")
-            from millefeuille.domain.ordinary_mixed_resume import baseline_admission_lock
+            from millefeuille.domain.ordinary_mixed_resume import (
+                baseline_admission_lock,
+            )
+
             native_progress("startup", "started", stage="baseline-admission")
             with baseline_admission_lock(continuation) as baseline_lease:
                 native_progress("startup", "completed", stage="baseline-admission")
                 if owner is None:
-                    owner = ownership.enter_context(command_credential_scope(args, "process"))
+                    owner = ownership.enter_context(
+                        command_credential_scope(args, "process")
+                    )
                 try:
                     return execute_selected(
-                        args, library, owner, roots,
-                        continuation["snapshot"], continuation["bounds"],
-                        continuation=continuation, baseline_lease=baseline_lease,
+                        args,
+                        library,
+                        owner,
+                        roots,
+                        continuation["snapshot"],
+                        continuation["bounds"],
+                        continuation=continuation,
+                        baseline_lease=baseline_lease,
                     )
                 except BaseException:
                     create_pause(Path(args.output_dir) / "PAUSE")
@@ -524,6 +733,7 @@ def execute(args):
 def adopted_custody(downloads):
     """Same actual initial custody state, no actor/admission capability minted."""
     from millefeuille.domain.ordinary_retained import Custody
+
     custody = Custody()
     entered = set()
     for key, value in downloads.items():
@@ -531,16 +741,24 @@ def adopted_custody(downloads):
         entered.add(key)
         if "passive_checkpoint" in value:
             custody.frozen.add(key)
-        if (
-            value.get("final_checkpoint", {}).get("mode")
-            in ("retirement-complete-final-pending", "completed-preserved")
+        if value.get("final_checkpoint", {}).get("mode") in (
+            "retirement-complete-final-pending",
+            "completed-preserved",
         ):
             custody.retired.add(key)
     return custody, entered
 
 
 def execute_selected(
-    args, library, owner, roots, snapshot, bounds, *, continuation=None, baseline_lease=None
+    args,
+    library,
+    owner,
+    roots,
+    snapshot,
+    bounds,
+    *,
+    continuation=None,
+    baseline_lease=None,
 ):
     """Shared engine adapter; execute() owns credentials AND the output lock."""
     from functools import partial
@@ -575,7 +793,9 @@ def execute_selected(
     n.require(bool(credential_value("OPENAI_API_KEY", stage="decisions")))
     deadline = owner.pinned_expiry()
     native_progress("startup", "completed", stage="stage-credentials")
-    config = runtime_config(args, library, intent=None if continuation is None else continuation["intent"])
+    config = runtime_config(
+        args, library, intent=None if continuation is None else continuation["intent"]
+    )
     root, store = Path(config["output_dir"]), Path(config["taxonomy_store"])
     rows = snapshot["candidates"]
     for row in rows:
@@ -649,19 +869,37 @@ def execute_selected(
             continuation["intent_ref"],
         )
         n.require(role_refs == continuation["intent"]["role_inputs"])
-    passive = {} if continuation is None else continuation.get('passive_items', {})
-    pdf_plan, candidates = native_pdf_inputs(args, intent_ref, selection_ref, passive, terminal_observation=None if continuation is None else continuation.get('_native_terminal_observation'))
+    passive = {} if continuation is None else continuation.get("passive_items", {})
+    pdf_plan, candidates = native_pdf_inputs(
+        args,
+        intent_ref,
+        selection_ref,
+        passive,
+        terminal_observation=None
+        if continuation is None
+        else continuation.get("_native_terminal_observation"),
+    )
     # Validate the SAME coordinator contract before consuming a native handoff.
     active_passive, membership = coordinator_membership(
-        {**config, 'invocation_intent': intent_ref, 'selection_ref': selection_ref},
-        rows, passive, {} if continuation is None else continuation.get('final_checkpoint', {}),
+        {**config, "invocation_intent": intent_ref, "selection_ref": selection_ref},
+        rows,
+        passive,
+        {} if continuation is None else continuation.get("final_checkpoint", {}),
         pdf_readmission_plan=pdf_plan,
-        terminal_observation=None if continuation is None else continuation.get('_native_terminal_observation'))
-    n.require(set(membership['candidate_keys']) == candidates)
+        terminal_observation=None
+        if continuation is None
+        else continuation.get("_native_terminal_observation"),
+    )
+    n.require(set(membership["candidate_keys"]) == candidates)
     from millefeuille.domain.parallel_stage_receipts import historical_binding_preflight
-    historical_binding_preflight(rows, {} if continuation is None else continuation.get('final_checkpoint', {}),
-                                 args.resume_producer_source if continuation is not None else
-                                 Path(__file__).resolve().parents[2])
+
+    historical_binding_preflight(
+        rows,
+        {} if continuation is None else continuation.get("final_checkpoint", {}),
+        args.resume_producer_source
+        if continuation is not None
+        else Path(__file__).resolve().parents[2],
+    )
     # Existing ownership fences record real invocation provenance, NOT approval.
     execution_policy = {
         "concurrency": args.concurrency,
@@ -703,7 +941,13 @@ def execute_selected(
         }
         n.require(previous_fences == continuation["fences"])
         native_progress("startup", "started", stage="handoff")
-        begin(continuation, invocation, deadline, previous_fences, baseline_lease=baseline_lease)
+        begin(
+            continuation,
+            invocation,
+            deadline,
+            previous_fences,
+            baseline_lease=baseline_lease,
+        )
         native_progress("startup", "completed", stage="handoff")
         current = capture_retained_scope(
             library_id=library, roots=roots, taxonomy_store=store
@@ -748,7 +992,11 @@ def execute_selected(
         from millefeuille.domain.ordinary_retained import ref as custody_ref
 
         record_name = continuation.get("record_name", "not-started.json")
-        field = "continuation_record" if downloads or continuation.get("checkpoint") == "MIXED_WAVE_SAME_INTENT" else "not_started"
+        field = (
+            "continuation_record"
+            if downloads or continuation.get("checkpoint") == "MIXED_WAVE_SAME_INTENT"
+            else "not_started"
+        )
         retained_guard[field] = custody_ref(invocation / record_name)
         if continuation.get("checkpoint") == FINAL_TAIL_STATE:
             # Original native empty directories remain immutable at every later
@@ -769,30 +1017,53 @@ def execute_selected(
     if continuation is not None and "baseline_receipt" in continuation:
         proof = continuation["mixed_plan"]["prospective_baseline"]
         from millefeuille.domain.ordinary_mixed_resume import validate_baseline
+
         validate_baseline(proof)
-        retained_guard["pins"].extend([*proof["pins"], continuation["baseline_receipt"]])
+        retained_guard["pins"].extend(
+            [*proof["pins"], continuation["baseline_receipt"]]
+        )
         retained_guard["dirs"].extend(proof["directories"])
         retained_guard["prospective_baseline"] = continuation["baseline_receipt"]
-    if (continuation is not None and "baseline_receipt" not in continuation and
-        continuation.get("mixed_plan",{}).get("metadata_only_recovery",{}).get("schema") ==
-            "millefeuille-native-metadata-only-preserved-seed-prefix-recovery/v2"):
+    if (
+        continuation is not None
+        and "baseline_receipt" not in continuation
+        and continuation.get("mixed_plan", {})
+        .get("metadata_only_recovery", {})
+        .get("schema")
+        == "millefeuille-native-metadata-only-preserved-seed-prefix-recovery/v2"
+    ):
         # Carry ONLY the SAME already-established immutable proof into this NEW
         # guard. No approve/establish call, consumed approval, old pointer pin,
         # old guard edit, old producer restoration, or prospective adoption.
-        from millefeuille.domain.ordinary_mixed_resume import inherited_established_baseline
-        retained_guard["prospective_baseline"] = inherited_established_baseline(retained_guard)
-    if continuation is not None and continuation.get('mixed_plan',{}).get('terminal_recovery') is not None:
+        from millefeuille.domain.ordinary_mixed_resume import (
+            inherited_established_baseline,
+        )
+
+        retained_guard["prospective_baseline"] = inherited_established_baseline(
+            retained_guard
+        )
+    if (
+        continuation is not None
+        and continuation.get("mixed_plan", {}).get("terminal_recovery") is not None
+    ):
         from millefeuille.domain.ordinary_stopped_terminal import projection
-        closure = continuation['mixed_plan']['terminal_recovery']['closure']
+
+        closure = continuation["mixed_plan"]["terminal_recovery"]["closure"]
         facts = projection(closure, rows=rows, current_invocation=invocation)
-        retained_guard['stopped_terminal_closure'] = closure
-        retained_guard['prospective_baseline'] = facts['original_baseline_full']
+        retained_guard["stopped_terminal_closure"] = closure
+        retained_guard["prospective_baseline"] = facts["original_baseline_full"]
     n.save_new(invocation / "retained-guard.json", retained_guard)
-    retained_guard_ref = state_ref(invocation / "retained-guard.json")  # canonical wire pair
+    retained_guard_ref = state_ref(
+        invocation / "retained-guard.json"
+    )  # canonical wire pair
     from millefeuille.domain.ordinary_retained import ref as custody_ref
-    retained_guard_custody_ref = custody_ref(invocation / "retained-guard.json")  # captured at birth
+
+    retained_guard_custody_ref = custody_ref(
+        invocation / "retained-guard.json"
+    )  # captured at birth
     if baseline_lease is not None:
-        baseline_lease.close()  # Exact pointer and authority inputs are now native admission pins.
+        # Exact pointer and authority inputs are now native admission pins.
+        baseline_lease.close()
     custody, entered = adopted_custody(downloads)
     stages = (
         "discovery",
@@ -802,7 +1073,9 @@ def execute_selected(
         "finalize",
         "review",
         "note",
-        "taxonomy-tag", "readback", "retention",
+        "taxonomy-tag",
+        "readback",
+        "retention",
     )
     fence_refs = {
         row["item_key"]: state_ref(
@@ -895,59 +1168,119 @@ def execute_selected(
 
         final_record = _ref(invocation / continuation["record_name"])
     try:
-        from millefeuille.domain.parallel_stage_receipts import recipe, open_producer, close_producer, checked
+        from millefeuille.domain.parallel_stage_receipts import (
+            recipe,
+            open_producer,
+            close_producer,
+            checked,
+        )
         from millefeuille.domain.parallel_native_stages import NativeStageDriver
         from millefeuille.domain.parallel_native_coordinator import NativeCoordinator
-        checkpoints = {} if continuation is None else continuation.get('final_checkpoint', {})
-        active_rows = [row for row in rows if row['item_key'] not in active_passive]
-        native_progress("startup", "started", stage="coordinator", selected=len(rows), eligible=len(active_rows), passive=len(active_passive))
-        native_recipe = recipe(invocation / 'native-stage-recipe.json', config, active_rows,
-            original_intent=intent_ref, selection=selection_ref,
-            producer_source=args.resume_producer_source if continuation is not None else
-                            Path(__file__).resolve().parents[2],
-            current_invocation=state_ref(invocation / 'intent.json') if (invocation / 'intent.json').exists()
-                               else state_ref(invocation / continuation['record_name']),
+
+        checkpoints = (
+            {} if continuation is None else continuation.get("final_checkpoint", {})
+        )
+        active_rows = [row for row in rows if row["item_key"] not in active_passive]
+        native_progress(
+            "startup",
+            "started",
+            stage="coordinator",
+            selected=len(rows),
+            eligible=len(active_rows),
+            passive=len(active_passive),
+        )
+        native_recipe = recipe(
+            invocation / "native-stage-recipe.json",
+            config,
+            active_rows,
+            original_intent=intent_ref,
+            selection=selection_ref,
+            producer_source=args.resume_producer_source
+            if continuation is not None
+            else Path(__file__).resolve().parents[2],
+            current_invocation=state_ref(invocation / "intent.json")
+            if (invocation / "intent.json").exists()
+            else state_ref(invocation / continuation["record_name"]),
             pdf_readmission_plan=pdf_plan,
-            stopped_terminal_closure=retained_guard.get('stopped_terminal_closure'))
+            stopped_terminal_closure=retained_guard.get("stopped_terminal_closure"),
+        )
         custody.enable_parallel()
-        producer = open_producer(retained_guard_custody_ref, custody, entered, native_recipe)
+        producer = open_producer(
+            retained_guard_custody_ref, custody, entered, native_recipe
+        )
         try:
             with worker_credential_scopes(owner) as borrow:
-                driver = NativeStageDriver(producer, borrow=borrow, admission=admission,
-                                           wire=wire, roots=roots, deadline=deadline)
-                factory = NativeCoordinator(producer, driver, active_rows, checkpoints=checkpoints,
-                    continuation=final_record, readmission_plan=pdf_plan)
+                driver = NativeStageDriver(
+                    producer,
+                    borrow=borrow,
+                    admission=admission,
+                    wire=wire,
+                    roots=roots,
+                    deadline=deadline,
+                )
+                factory = NativeCoordinator(
+                    producer,
+                    driver,
+                    active_rows,
+                    checkpoints=checkpoints,
+                    continuation=final_record,
+                    readmission_plan=pdf_plan,
+                )
                 native_progress("startup", "completed", stage="coordinator")
-                items = coordinate(config, rows, workers=args.concurrency, wave_size=args.batch_size,
-                    borrow=borrow, scope=scope, admission=admission, events=events, stopped=stopped,
-                    final_checkpoints=checkpoints, continuation_record=final_record,
-                    passive_items=active_passive, pdf_readmission_plan=pdf_plan,
-                    staged=factory.callbacks(), review_workers=args.concurrency)
+                items = coordinate(
+                    config,
+                    rows,
+                    workers=args.concurrency,
+                    wave_size=args.batch_size,
+                    borrow=borrow,
+                    scope=scope,
+                    admission=admission,
+                    events=events,
+                    stopped=stopped,
+                    final_checkpoints=checkpoints,
+                    continuation_record=final_record,
+                    passive_items=active_passive,
+                    pdf_readmission_plan=pdf_plan,
+                    staged=factory.callbacks(),
+                    review_workers=args.concurrency,
+                )
         finally:
             close_producer(producer)
         reporting_error = None
         reporting_error_locations = []
         try:
             from millefeuille.cli.deferred_batch import preserve_prior_final_membership
+
             items = preserve_prior_final_membership(items, checkpoints)
             native_progress("result", "started", stage="independent-readback")
             verify_reported_publications(items, continuation)
             usage = full_report(config, items, batch_reporting)
-            observations = science_observations(items, completed_checkpoints=checkpoints,
-                                                preserved_items=active_passive)
+            observations = science_observations(
+                items, completed_checkpoints=checkpoints, preserved_items=active_passive
+            )
             usage["science_stage_observations"] = observations
             usage["observed_parallel_science_stage"] = observed_overlap(
-                [item for item in observations if item["current_paid_pair_count"] == 1])
+                [item for item in observations if item["current_paid_pair_count"] == 1]
+            )
             usage["physical_sdk_request_overlap"] = "UNKNOWN"
-            native_progress("result", "completed" if usage.get("reporting_complete") is True else "failed",
-                            stage="independent-readback", verified=usage.get("independently_verified_items"))
+            native_progress(
+                "result",
+                "completed" if usage.get("reporting_complete") is True else "failed",
+                stage="independent-readback",
+                verified=usage.get("independently_verified_items"),
+            )
         except Exception as error:
             stopped.set()
             from millefeuille.domain.pipeline_guards import create_pause
 
             create_pause(root / "PAUSE")
             reporting_error = type(error).__name__
-            native_progress("result", "failed", stage="independent-readback", exception_class=reporting_error)
+            native_progress(
+                "result",
+                "failed",
+                stage="independent-readback",
+                exception_class=reporting_error,
+            )
             reporting_error_locations = batch_reporting.exception_locations(error)
             usage = {
                 "per_item_observations": {},
@@ -986,8 +1319,11 @@ def execute_selected(
             "selection": selection_ref,
             "selection_counts": snapshot["counts"],
             "selected_count": len(rows),
-            "prior_final_published_keys": sorted(item['item_key'] for item in items
-                                                  if item.get('prior_final_published') is True),
+            "prior_final_published_keys": sorted(
+                item["item_key"]
+                for item in items
+                if item.get("prior_final_published") is True
+            ),
             "prior_final_membership_is_current_epoch_success": False,
             "batch_size": args.batch_size,
             "concurrency": args.concurrency,
@@ -1002,10 +1338,15 @@ def execute_selected(
             "exit_code": 0 if complete else 1 if isolated_only else 2,
         }
         n.save_new(invocation / "result.json", report)
-        native_progress("result", "returned", status=report["status"],
-                        exit_code=report["exit_code"], selected=len(rows),
-                        verified=usage.get("independently_verified_items"),
-                        held=sum(item.get("status") == "held-do-not-replay" for item in items))
+        native_progress(
+            "result",
+            "returned",
+            status=report["status"],
+            exit_code=report["exit_code"],
+            selected=len(rows),
+            verified=usage.get("independently_verified_items"),
+            held=sum(item.get("status") == "held-do-not-replay" for item in items),
+        )
         return report
     finally:
         if prior is None:

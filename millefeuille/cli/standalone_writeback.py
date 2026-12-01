@@ -1,4 +1,5 @@
 """Explicit CLI for one additive standalone note, never parent mutation."""
+
 from millefeuille.credentials import CredentialError, command_credential_scope
 
 import argparse
@@ -18,11 +19,15 @@ def prepare(run_dir, item_key, library_id, approval_manifest):
     if approval["schema"] == "millefeuille-standalone-note-approval/v1":
         return legacy_prepare(run_dir, item_key, library_id, approval_manifest)
     ordinary = approval["schema"] == "millefeuille-scientific-note-evidence/v1"
-    note.require(ordinary or approval["schema"] == "millefeuille-clean-science-note-approval/v1")
+    note.require(
+        ordinary or approval["schema"] == "millefeuille-clean-science-note-approval/v1"
+    )
     if ordinary:
         note.require(approval["acceptance_kind"] == "automated-independent-review")
     else:
-        note.require(approval["approved"] is True and approval["owner"] == "gateway-owner")
+        note.require(
+            approval["approved"] is True and approval["owner"] == "gateway-owner"
+        )
     note.require(
         approval["library_type"] == "user" and approval["library_id"] == library_id
     )
@@ -34,10 +39,15 @@ def prepare(run_dir, item_key, library_id, approval_manifest):
             owner_path = approval["owner_authority"]
             owner = note.load(owner_path)
             note.require(
-                note.sha(note.read_bytes(owner_path)) == approval["owner_authority_sha256"]
+                note.sha(note.read_bytes(owner_path))
+                == approval["owner_authority_sha256"]
             )
-            note.require(owner["approved"] is True and owner["owner"] == "gateway-owner")
-            note.require(item_key in owner["keys"] and owner["library_id"] == library_id)
+            note.require(
+                owner["approved"] is True and owner["owner"] == "gateway-owner"
+            )
+            note.require(
+                item_key in owner["keys"] and owner["library_id"] == library_id
+            )
         review_path = note.safe_path(approval["review"])
         receipt = note.load(review_path)
         note.require(
@@ -204,7 +214,7 @@ def run_standalone_writeback_cli(argv=None):
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args(argv)
     try:
-        with command_credential_scope(args, 'standalone-writeback'):
+        with command_credential_scope(args, "standalone-writeback"):
             try:
                 context = prepare(
                     args.run_dir, args.item_key, args.library_id, args.approval_manifest

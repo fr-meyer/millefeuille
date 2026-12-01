@@ -137,35 +137,97 @@ class ProgressBar:
 # project actual native seams, not another scheduler, authority or receipt store.
 _NATIVE_PROGRESS_LOCK = threading.Lock()
 _NATIVE_PROGRESS_START = time.monotonic()
-_NATIVE_PHASES = frozenset({
-    "startup", "science", "provisional", "reconciled", "provider", "result", "terminal",
-})
-_NATIVE_STATES = frozenset({
-    "started", "completed", "returned", "failed", "interrupted", "stopped",
-    "held", "dispatch-reserved", "not-started",
-})
-_NATIVE_STAGES = frozenset({
-    "cli-load", "option-validation", "root-lock", "readonly-plan",
-    "credential-metadata", "credential-provisioning", "reconciliation", "recovery-input",
-    "recovery-inventory", "recovery-history", "recovery-binding",
-    "recovery-checkpoint", "recovery-producer-preflight", "stop-normalization",
-    "passive-validation", "baseline-admission", "stage-credentials",
-    "retained-scope", "handoff", "retained-guard", "coordinator",
-    "independent-readback", "science", "classify_provisional",
-    "classify_reconciled", "review", "correction", "publish", "readback",
-    "retain", "transport", "ocr-upload", "ocr-request", "ocr-cleanup",
-})
-_NATIVE_STATUSES = frozenset({
-    "all-completed", "completed-with-isolated-refusals", "stopped-with-unresolved",
-    "planned-not-executed", "empty-selection", "selection-incomplete-no-execution",
-    "held-do-not-replay", "ineligible-before-provider", "science-ready-not-final",
-    "not-admitted", "scientific-publication-verified-pdf-retained",
-    "scientific-publication-verified-no-local-pdf",
-})
+_NATIVE_PHASES = frozenset(
+    {
+        "startup",
+        "science",
+        "provisional",
+        "reconciled",
+        "provider",
+        "result",
+        "terminal",
+    }
+)
+_NATIVE_STATES = frozenset(
+    {
+        "started",
+        "completed",
+        "returned",
+        "failed",
+        "interrupted",
+        "stopped",
+        "held",
+        "dispatch-reserved",
+        "not-started",
+    }
+)
+_NATIVE_STAGES = frozenset(
+    {
+        "cli-load",
+        "option-validation",
+        "root-lock",
+        "readonly-plan",
+        "credential-metadata",
+        "credential-provisioning",
+        "reconciliation",
+        "recovery-input",
+        "recovery-inventory",
+        "recovery-history",
+        "recovery-binding",
+        "recovery-checkpoint",
+        "recovery-producer-preflight",
+        "stop-normalization",
+        "passive-validation",
+        "baseline-admission",
+        "stage-credentials",
+        "retained-scope",
+        "handoff",
+        "retained-guard",
+        "coordinator",
+        "independent-readback",
+        "science",
+        "classify_provisional",
+        "classify_reconciled",
+        "review",
+        "correction",
+        "publish",
+        "readback",
+        "retain",
+        "transport",
+        "ocr-upload",
+        "ocr-request",
+        "ocr-cleanup",
+    }
+)
+_NATIVE_STATUSES = frozenset(
+    {
+        "all-completed",
+        "completed-with-isolated-refusals",
+        "stopped-with-unresolved",
+        "planned-not-executed",
+        "empty-selection",
+        "selection-incomplete-no-execution",
+        "held-do-not-replay",
+        "ineligible-before-provider",
+        "science-ready-not-final",
+        "not-admitted",
+        "scientific-publication-verified-pdf-retained",
+        "scientific-publication-verified-no-local-pdf",
+    }
+)
 
 
-def native_progress(phase, state, *, stage=None, item_key=None, status=None,
-                    exception_class=None, exit_code=None, **counts):
+def native_progress(
+    phase,
+    state,
+    *,
+    stage=None,
+    item_key=None,
+    status=None,
+    exception_class=None,
+    exit_code=None,
+    **counts,
+):
     """Best-effort fixed-schema JSONL on stderr; never execution evidence.
 
     No paths, argv, environment, payloads, error messages, provider IDs or secret
@@ -175,28 +237,46 @@ def native_progress(phase, state, *, stage=None, item_key=None, status=None,
     try:
         if phase not in _NATIVE_PHASES or state not in _NATIVE_STATES:
             return
-        record = {"schema": "millefeuille-native-process-progress/v1",
-                  "phase": phase, "state": state,
-                  "elapsed_seconds": round(time.monotonic() - _NATIVE_PROGRESS_START, 3),
-                  "observation_only": True}
+        record = {
+            "schema": "millefeuille-native-process-progress/v1",
+            "phase": phase,
+            "state": state,
+            "elapsed_seconds": round(time.monotonic() - _NATIVE_PROGRESS_START, 3),
+            "observation_only": True,
+        }
         if stage in _NATIVE_STAGES:
             record["stage"] = stage
         if type(item_key) is str and re.fullmatch(r"[A-Z0-9]{8}", item_key):
             record["item_key"] = item_key
         if status in _NATIVE_STATUSES:
             record["status"] = status
-        if (type(exception_class) is str and len(exception_class) <= 80
-                and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", exception_class)):
+        if (
+            type(exception_class) is str
+            and len(exception_class) <= 80
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", exception_class)
+        ):
             record["exception_class"] = exception_class
         if type(exit_code) is int and -255 <= exit_code <= 255:
             record["exit_code"] = exit_code
-        for name in ("selected", "eligible", "passive", "verified", "held",
-                     "completed", "total", "sequence"):
+        for name in (
+            "selected",
+            "eligible",
+            "passive",
+            "verified",
+            "held",
+            "completed",
+            "total",
+            "sequence",
+        ):
             value = counts.get(name)
             if type(value) is int and 0 <= value <= 1_000_000_000:
                 record[name] = value
-        line = json.dumps(record, ensure_ascii=True, allow_nan=False,
-                          separators=(",", ":")) + "\n"
+        line = (
+            json.dumps(
+                record, ensure_ascii=True, allow_nan=False, separators=(",", ":")
+            )
+            + "\n"
+        )
         with _NATIVE_PROGRESS_LOCK:
             sys.stderr.write(line)
             sys.stderr.flush()

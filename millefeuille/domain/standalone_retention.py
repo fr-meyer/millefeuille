@@ -163,7 +163,7 @@ def _local(run_dir):
         == "sha256:" + digest(load(run / "analysis/classification.json"))
     )
     require(ocr["source_sha256"] == source["sha256"])
-    require(ocr["original_pdf_path"] == str(work / "ocr/direct-mistral/original.pdf"))
+    require(ocr["original_pdf_path"] == str(_pdf_paths(run)[1]))
     require(ocr["input_bytes"] == source["byte_size"] and ocr["cleanup"] == "deleted")
     require(load(run / "ocr/direct-mistral/cleanup.json")["status"] == "deleted")
     binding = {
@@ -183,6 +183,7 @@ def _local(run_dir):
 
 def _pdf_paths(run):
     from millefeuille.domain.native_readmission_paths import stage_root
+
     work = stage_root(run)
     return (run.parent.parent / "source.pdf", work / "ocr/direct-mistral/original.pdf")
 

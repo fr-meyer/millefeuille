@@ -1,4 +1,5 @@
 """Explicit clean root initialization and bounded one-paper lifecycle."""
+
 from millefeuille.credentials import CredentialError, command_credential_scope
 
 import argparse
@@ -48,6 +49,7 @@ def run_clean_start_cli(argv=None):
     try:
         if args.operation in {"scientific-note-status", "prepare-scientific-note"}:
             from millefeuille.domain.scientific_note_continuation import command
+
             result, exit_code = command(args)
             print(json.dumps(result, ensure_ascii=False))
             return exit_code
@@ -55,13 +57,26 @@ def run_clean_start_cli(argv=None):
             # Offline branch must return BEFORE entering any credential scope.
             try:
                 from millefeuille.domain.clean_completion import complete
+
                 result = complete(args.run_dir, args.store, args.output_dir)
             except Exception:
-                print(json.dumps({"status": "blocked", "reason": "Local clean-completion proof failed; no provider or external writeback attempted."}))
+                print(
+                    json.dumps(
+                        {
+                            "status": "blocked",
+                            "reason": (
+
+                                    'Local clean-completion proof failed; no provid'
+                                    'er or external writeback attempted.'
+
+                            ),
+                        }
+                    )
+                )
                 return 2
             print(json.dumps(result, ensure_ascii=False))
             return 0
-        with command_credential_scope(args, 'clean-start'):
+        with command_credential_scope(args, "clean-start"):
             try:
                 from millefeuille.domain.clean_evidence import project
                 from millefeuille.domain.clean_final import execute, prepare
@@ -81,7 +96,9 @@ def run_clean_start_cli(argv=None):
                     from millefeuille.domain.decisions_classification import load
 
                     result = build(
-                        args.historical, current(args.store)["registry_id"], load(args.scope)
+                        args.historical,
+                        current(args.store)["registry_id"],
+                        load(args.scope),
                     )
                 elif args.operation.startswith("writeback-"):
                     from millefeuille.domain.clean_writeback import execute as writeback
@@ -99,6 +116,7 @@ def run_clean_start_cli(argv=None):
                     )
                 elif args.operation.startswith("category-recovery-"):
                     from millefeuille.domain.category_recovery import command
+
                     result = command(args)
                 else:
                     result = asyncio.run(

@@ -1,13 +1,19 @@
 """Ordinary admission and authenticated v1 physical-winner readback.
 No historical recovery registration or new physical replacement is exposed.
 """
+
 from contextlib import contextmanager
 from pathlib import Path
-import hashlib, os, stat, time
+import hashlib
+import os
+import stat
+import time
 from millefeuille.clients.direct_generation import canonical, digest, validate_response
 from millefeuille.domain import standalone_writeback as n
+
 _CONFIG = {}
 _READONLY = {}
+
 
 def _sha(path):
     return hashlib.sha256(n.read_bytes(path, 64 * 1024 * 1024)).hexdigest()
@@ -123,19 +129,18 @@ def chosen_paths(original):
     return original, original.with_name(stage + "-response.json")
 
 
-
-
-
-
-
-
 def _ordinary_read_scope(path):
     """Unknown typed physical namespaces are not canonical ordinary responses."""
     path = n.safe_path(path)
     attempts = path.with_name(path.stem + ".physical-attempts")
     if attempts.exists():
         n.require(attempts.is_dir() and not attempts.is_symlink())
-        n.require(all(p.name in {"000001", "000002"} and p.is_dir() and not p.is_symlink() for p in attempts.iterdir()))
+        n.require(
+            all(
+                p.name in {"000001", "000002"} and p.is_dir() and not p.is_symlink()
+                for p in attempts.iterdir()
+            )
+        )
     return path
 
 
@@ -144,8 +149,13 @@ def _normal_stage_scope(root):
         return False
     # An authority-bearing historical programme must never fall through into
     # unbounded ordinary work. No private policy registration is supported here.
-    n.require(n.sha(n.read_bytes(Path(root) / "RUN-AUTHORITY.json")) != "6fe41314851f46829b56a8bb3763f0eea15a4b375f78b78c9cdfa1ce80edabcc")
-    raise n.WritebackError("Historical authority policy is unavailable in ordinary routes")
+    n.require(
+        n.sha(n.read_bytes(Path(root) / "RUN-AUTHORITY.json"))
+        != "6fe41314851f46829b56a8bb3763f0eea15a4b375f78b78c9cdfa1ce80edabcc"
+    )
+    raise n.WritebackError(
+        "Historical authority policy is unavailable in ordinary routes"
+    )
 
 
 def resolve(original, request):
@@ -160,12 +170,16 @@ def resolve(original, request):
             expected["request_id"] = digest(canonical(expected))
         n.require(actual == expected)
         from millefeuille.domain.postrun_reuse import verify_existing_response
+
         verify_existing_response(original, chosen, response)
         return chosen, response, actual
     from millefeuille.domain.postrun_reuse import forbid_new_provider
+
     forbid_new_provider()
     _normal_stage_scope(_root(original))
-    n.require(not os.path.lexists(original.with_name(original.stem + ".physical-attempts")))
+    n.require(
+        not os.path.lexists(original.with_name(original.stem + ".physical-attempts"))
+    )
     n.require("physical_attempt" not in request)
     return original, response, request
 
@@ -173,6 +187,7 @@ def resolve(original, request):
 @contextmanager
 def reservation(path, request, *, budget_bootstrap=False):
     from millefeuille.domain.postrun_reuse import forbid_new_provider
+
     forbid_new_provider()
     path = Path(path)
     _normal_stage_scope(_root(path))
@@ -185,6 +200,7 @@ def reservation(path, request, *, budget_bootstrap=False):
 
 def verify_dispatch(path):
     from millefeuille.domain.postrun_reuse import forbid_new_provider
+
     forbid_new_provider()
     path = Path(path)
     _normal_stage_scope(_root(path))

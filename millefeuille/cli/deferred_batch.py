@@ -191,6 +191,7 @@ def admit(path, slots):
         ):
             n.require(type(identity[field]) is int and identity[field] > 0)
         from millefeuille.domain.pdf_chunks import ORIGINAL_MAX_BYTES
+
         n.require(identity["expected_pdf_size"] <= ORIGINAL_MAX_BYTES)
         n.require(
             not (
@@ -257,26 +258,33 @@ def preserve_prior_final_membership(items, checkpoints):
     """
     import copy
     from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
+
     result = copy.deepcopy(items)
-    by_key = {item['item_key']: item for item in result}
+    by_key = {item["item_key"]: item for item in result}
     n.require(len(by_key) == len(result))
     for key, checkpoint in (checkpoints or {}).items():
-        if checkpoint['mode'] != 'completed-preserved':
+        if checkpoint["mode"] != "completed-preserved":
             continue
         n.require(key in by_key)
         completed = verify_completed_checkpoint(checkpoint)
-        n.require(completed['science_receipt'] == checkpoint['science_receipt'])
+        n.require(completed["science_receipt"] == checkpoint["science_receipt"])
         item = by_key[key]
-        if 'science_receipt' in item:
-            n.require(item['science_receipt'] == checkpoint['science_receipt'])
-        item.update(prior_final_published=True,
-                    prior_final_receipt=checkpoint['completed_reference'],
-                    prior_final_status=completed['status'])
-        if item['status'] == 'not-admitted':
-            item.update(status='prior-final-published-preserved',
-                        current_final_epoch_complete=False,
-                        current_epoch_admitted=False, science_replay=False,
-                        science_reused=True, science_receipt=checkpoint['science_receipt'])
+        if "science_receipt" in item:
+            n.require(item["science_receipt"] == checkpoint["science_receipt"])
+        item.update(
+            prior_final_published=True,
+            prior_final_receipt=checkpoint["completed_reference"],
+            prior_final_status=completed["status"],
+        )
+        if item["status"] == "not-admitted":
+            item.update(
+                status="prior-final-published-preserved",
+                current_final_epoch_complete=False,
+                current_epoch_admitted=False,
+                science_replay=False,
+                science_reused=True,
+                science_receipt=checkpoint["science_receipt"],
+            )
     return result
 
 
@@ -287,19 +295,24 @@ def science_observations(items, *, completed_checkpoints=None, preserved_items=N
     for item in items:
         if "science_receipt" not in item:
             continue
-        checkpoint = (completed_checkpoints or {}).get(item['item_key'])
-        preserved = (preserved_items or {}).get(item['item_key'])
+        checkpoint = (completed_checkpoints or {}).get(item["item_key"])
+        preserved = (preserved_items or {}).get(item["item_key"])
         if preserved is not None:
-            n.require(preserved.get('science_receipt') == item['science_receipt'])
+            n.require(preserved.get("science_receipt") == item["science_receipt"])
         reused_science = checkpoint is not None or preserved is not None
-        if checkpoint is not None and checkpoint['mode'] == 'completed-preserved':
-            from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
+        if checkpoint is not None and checkpoint["mode"] == "completed-preserved":
+            from millefeuille.domain.ordinary_mixed_resume import (
+                verify_completed_checkpoint,
+            )
+
             completed = verify_completed_checkpoint(checkpoint)
-            n.require(completed['science_receipt'] == item['science_receipt'])
-            receipt = read_sealed(item['science_receipt'],
-                                  completed_reader_pins=checkpoint.get('completed_reader'))
+            n.require(completed["science_receipt"] == item["science_receipt"])
+            receipt = read_sealed(
+                item["science_receipt"],
+                completed_reader_pins=checkpoint.get("completed_reader"),
+            )
         else:
-            receipt = read_sealed(item['science_receipt'])
+            receipt = read_sealed(item["science_receipt"])
         run = Path(receipt["run_dir"])
         binding = receipt["binding"]
         n.require(binding["item_key"] == item["item_key"])
@@ -536,70 +549,110 @@ def input_refusal(exc, permit, key):
     return row
 
 
-
 def terminal_schedule(rows, passive_items, final_checkpoints):
     """Pure immutable scheduling: passive histories are never pool candidates."""
     preserved = passive_items or {}
-    n.require(set(preserved) <= {row['item_key'] for row in rows})
+    n.require(set(preserved) <= {row["item_key"] for row in rows})
     n.require(not (set(preserved) & set(final_checkpoints or {})))
-    n.require(all(item['item_key'] == key for key, item in preserved.items()))
-    n.require(all(item['status'] == 'ineligible-before-provider' or
-                  (item['status'] == 'held-do-not-replay' and item['outcome'] == 'UNKNOWN')
-                  for item in preserved.values()))
-    items = [preserved[row['item_key']] for row in rows if row['item_key'] in preserved]
-    scheduled = [row for row in rows if row['item_key'] not in preserved]
+    n.require(all(item["item_key"] == key for key, item in preserved.items()))
+    n.require(
+        all(
+            item["status"] == "ineligible-before-provider"
+            or (item["status"] == "held-do-not-replay" and item["outcome"] == "UNKNOWN")
+            for item in preserved.values()
+        )
+    )
+    items = [preserved[row["item_key"]] for row in rows if row["item_key"] in preserved]
+    scheduled = [row for row in rows if row["item_key"] not in preserved]
     return items, scheduled
 
 
-def coordinator_membership(config, rows, historical, final_checkpoints=None, *,
-                           pdf_readmission_plan=None, terminal_closure=None, terminal_observation=None):
+def coordinator_membership(
+    config,
+    rows,
+    historical,
+    final_checkpoints=None,
+    *,
+    pdf_readmission_plan=None,
+    terminal_closure=None,
+    terminal_observation=None,
+):
     """Read-only exact scheduling contract, NEVER a PDF admission/grant."""
     from millefeuille.domain.parallel_stage_receipts import checked
+
     n.require(type(historical) is dict)
     # Authenticate the COMPLETE original selection and historical passive rows.
-    intent, selected = checked(config['invocation_intent']), checked(config['selection_ref'])
-    n.require(intent['selection'] == config['selection_ref'])
-    n.require(rows == selected['candidates'])
-    n.require([row['item_key'] for row in rows] == intent['keys'])
+    intent, selected = (
+        checked(config["invocation_intent"]),
+        checked(config["selection_ref"]),
+    )
+    n.require(intent["selection"] == config["selection_ref"])
+    n.require(rows == selected["candidates"])
+    n.require([row["item_key"] for row in rows] == intent["keys"])
     terminal_schedule(rows, historical, final_checkpoints)
     candidates = set()
     if terminal_observation is not None:
         from millefeuille.domain.ordinary_stopped_terminal import revalidate
+
         revalidate(terminal_observation)
         value = terminal_observation.facts
-        n.require(set(historical) == set(value['passive_keys']))
-        n.require(set(value['eligible_keys']) == set(r['item_key'] for r in rows)-set(historical))
+        n.require(set(historical) == set(value["passive_keys"]))
+        n.require(
+            set(value["eligible_keys"])
+            == {r["item_key"] for r in rows} - set(historical)
+        )
     elif terminal_closure is not None:
         from millefeuille.domain.ordinary_stopped_terminal import projection
-        value = projection(terminal_closure, rows=rows,
-                           current_invocation=Path(terminal_closure['path']).parent,
-                           expected_pdf_plan=pdf_readmission_plan)
-        n.require(set(historical) == set(value['passive_keys']))
-        n.require(all(v['status']=='held-do-not-replay' and v['outcome']=='UNKNOWN'
-                      for v in historical.values()))
+
+        value = projection(
+            terminal_closure,
+            rows=rows,
+            current_invocation=Path(terminal_closure["path"]).parent,
+            expected_pdf_plan=pdf_readmission_plan,
+        )
+        n.require(set(historical) == set(value["passive_keys"]))
+        n.require(
+            all(
+                v["status"] == "held-do-not-replay" and v["outcome"] == "UNKNOWN"
+                for v in historical.values()
+            )
+        )
     elif pdf_readmission_plan is not None:
         from millefeuille.domain.pdf_refusal_readmission import plan
+
         proposed = checked(pdf_readmission_plan)
-        n.require(proposed == plan(proposed['eligibility_ref'], proposed['qualification_ref']))
-        n.require(proposed['intent'] == config['invocation_intent'] and
-                  proposed['selection'] == config['selection_ref'])
-        keys = proposed['required_admission_keys']
+        n.require(
+            proposed == plan(proposed["eligibility_ref"], proposed["qualification_ref"])
+        )
+        n.require(
+            proposed["intent"] == config["invocation_intent"]
+            and proposed["selection"] == config["selection_ref"]
+        )
+        keys = proposed["required_admission_keys"]
         n.require(type(keys) is list and all(type(key) is str for key in keys))
         n.require(len(keys) == len(set(keys)) and set(keys) <= set(historical))
-        n.require(all(historical[key]['status'] == 'ineligible-before-provider' and
-                      historical[key].get('outcome') != 'UNKNOWN' for key in keys))
+        n.require(
+            all(
+                historical[key]["status"] == "ineligible-before-provider"
+                and historical[key].get("outcome") != "UNKNOWN"
+                for key in keys
+            )
+        )
         candidates = set(keys)
     preserved = {key: item for key, item in historical.items() if key not in candidates}
     _, scheduled = terminal_schedule(rows, preserved, final_checkpoints)
     return preserved, {
-        'schema': 'millefeuille-native-coordinator-membership/v1',
-        'intent': config['invocation_intent'], 'selection': config['selection_ref'],
-        'historical_passive_sha256': n.digest(historical),
-        'historical_passive_keys': sorted(historical),
-        'pdf_readmission_plan': pdf_readmission_plan,
-        'candidate_keys': sorted(candidates), 'preserved_keys': sorted(preserved),
-        'scheduled_keys': [row['item_key'] for row in scheduled],
-        'candidate_state': 'not-admitted; genuine native adjudication still required'}
+        "schema": "millefeuille-native-coordinator-membership/v1",
+        "intent": config["invocation_intent"],
+        "selection": config["selection_ref"],
+        "historical_passive_sha256": n.digest(historical),
+        "historical_passive_keys": sorted(historical),
+        "pdf_readmission_plan": pdf_readmission_plan,
+        "candidate_keys": sorted(candidates),
+        "preserved_keys": sorted(preserved),
+        "scheduled_keys": [row["item_key"] for row in scheduled],
+        "candidate_state": "not-admitted; genuine native adjudication still required",
+    }
 
 
 def coordinate(
@@ -640,15 +693,23 @@ def coordinate(
     if preserved or pdf_readmission_plan is not None:
         n.require(continuation_record is not None)
         from millefeuille.domain.ordinary_continue import json_reference
+
         handoff = json_reference(continuation_record)
-        historical = handoff['mixed_plan']['passive_items']
-        n.require(handoff['passive_items'] == historical)
-        expected, _ = coordinator_membership(config, rows, historical, final_checkpoints,
-                                             pdf_readmission_plan=pdf_readmission_plan,
-                                             terminal_closure=handoff['mixed_plan'].get('terminal_recovery',{}).get('closure'))
+        historical = handoff["mixed_plan"]["passive_items"]
+        n.require(handoff["passive_items"] == historical)
+        expected, _ = coordinator_membership(
+            config,
+            rows,
+            historical,
+            final_checkpoints,
+            pdf_readmission_plan=pdf_readmission_plan,
+            terminal_closure=handoff["mixed_plan"]
+            .get("terminal_recovery", {})
+            .get("closure"),
+        )
         n.require(preserved == expected)
-        n.require(handoff['intent'] == config['invocation_intent'])
-        n.require(handoff['selection'] == config['selection_ref'])
+        n.require(handoff["intent"] == config["invocation_intent"])
+        n.require(handoff["selection"] == config["selection_ref"])
     # Preserve exact historical rows even if a fresh stop precedes the first wave.
     items, scheduled_rows = terminal_schedule(rows, preserved, final_checkpoints)
 
@@ -659,17 +720,32 @@ def coordinate(
             return {"item_key": key, "status": "not-admitted"}
         start = time.monotonic()
         try:
-            actor={"monotonic":start,"item_key":key,"library_id":config["library_id"],
-                   "intent":config.get("invocation_intent"),"selection":config.get("selection_ref")}
+            actor = {
+                "monotonic": start,
+                "item_key": key,
+                "library_id": config["library_id"],
+                "intent": config.get("invocation_intent"),
+                "selection": config.get("selection_ref"),
+            }
             if staged is not None:
-                from millefeuille.domain.parallel_stage_receipts import _PDF_READMISSIONS
+                from millefeuille.domain.parallel_stage_receipts import (
+                    _PDF_READMISSIONS,
+                )
+
                 # Only actually applied membership selects the new actor suffix.
-                readmitted=(str(events.parent/'retained-guard.json'),key) in _PDF_READMISSIONS
-                actor_stem=key+('-readmission' if readmitted else '')
-                staged['journal'](row,actor_stem+'-start.json',{**actor,'event_kind':'science-start'})
+                readmitted = (
+                    str(events.parent / "retained-guard.json"),
+                    key,
+                ) in _PDF_READMISSIONS
+                actor_stem = key + ("-readmission" if readmitted else "")
+                staged["journal"](
+                    row,
+                    actor_stem + "-start.json",
+                    {**actor, "event_kind": "science-start"},
+                )
             else:
-                actor_stem=key
-                n.save_new(events/(actor_stem+'-start.json'),actor)
+                actor_stem = key
+                n.save_new(events / (actor_stem + "-start.json"), actor)
             check_pause(root / "PAUSE")
             admission()
             if staged is not None:
@@ -682,7 +758,8 @@ def coordinate(
                     result = _operate(process_args(config, row, keep_pdf=keep_pdf))
             n.require(result["status"] == "science-ready-not-final")
             from millefeuille.domain.native_readmission_paths import stage_path
-            receipt = stage_path(Path(result['run_dir']), RECEIPT)
+
+            receipt = stage_path(Path(result["run_dir"]), RECEIPT)
             verify(receipt)
             return {
                 "item_key": key,
@@ -713,11 +790,23 @@ def coordinate(
             return held
         finally:
             if staged is not None:
-                staged['journal'](row,actor_stem+'-end.json',{'event_kind':'science-end',
-                    'started':start,'ended':time.monotonic(),'library_id':config['library_id'],
-                    'intent':config.get('invocation_intent'),'selection':config.get('selection_ref')})
+                staged["journal"](
+                    row,
+                    actor_stem + "-end.json",
+                    {
+                        "event_kind": "science-end",
+                        "started": start,
+                        "ended": time.monotonic(),
+                        "library_id": config["library_id"],
+                        "intent": config.get("invocation_intent"),
+                        "selection": config.get("selection_ref"),
+                    },
+                )
             else:
-                n.save_new(events/(key+'-end.json'),{'started':start,'ended':time.monotonic()})
+                n.save_new(
+                    events / (key + "-end.json"),
+                    {"started": start, "ended": time.monotonic()},
+                )
 
     if staged is not None:
         # The same native coordinator owns one bounded executor and finite
@@ -726,14 +815,54 @@ def coordinate(
         n.require(type(workers) is int and workers > 0)
         n.require(type(wave_size) is int and wave_size > 0)
         n.require(type(review_workers) is int and 0 < review_workers <= workers)
-        n.require(set(staged) == {"seed", "verify", "steps", "close", "adjudications", "adjudicate", "freeze", "settled", "intake", "science_ready", "journal"})
-        n.require(all(callable(staged[name]) for name in ("seed", "verify", "close", "adjudications", "adjudicate", "freeze", "settled", "intake", "science_ready", "journal")))
+        n.require(
+            set(staged)
+            == {
+                "seed",
+                "verify",
+                "steps",
+                "close",
+                "adjudications",
+                "adjudicate",
+                "freeze",
+                "settled",
+                "intake",
+                "science_ready",
+                "journal",
+            }
+        )
+        n.require(
+            all(
+                callable(staged[name])
+                for name in (
+                    "seed",
+                    "verify",
+                    "close",
+                    "adjudications",
+                    "adjudicate",
+                    "freeze",
+                    "settled",
+                    "intake",
+                    "science_ready",
+                    "journal",
+                )
+            )
+        )
         steps = staged["steps"]
         stage_names = {
-            "science", "classify_provisional", "review", "correction",
-            "classify_reconciled", "publish", "readback", "retain",
+            "science",
+            "classify_provisional",
+            "review",
+            "correction",
+            "classify_reconciled",
+            "publish",
+            "readback",
+            "retain",
         }
-        n.require(set(steps) == stage_names - {"science"} and all(callable(f) for f in steps.values()))
+        n.require(
+            set(steps) == stage_names - {"science"}
+            and all(callable(f) for f in steps.values())
+        )
         row_map = {row["item_key"]: row for row in rows}
         n.require(len(row_map) == len(rows))
         stage_execution_pins = source_pins()
@@ -746,11 +875,22 @@ def coordinate(
             value = staged["verify"](row, reference, phase)
             n.require(value["item_key"] == row["item_key"])
             n.require(value["phase"] == phase)
-            n.require(type(value["revision"]) is int and
-                      0 <= value["revision"] <= config.get("max_revision_rounds", 1))
-            allowed = ({"science", "classify_provisional", "review", "correction"}
-                       if phase == "provisional" else
-                       {"classify_reconciled", "review", "correction", "publish", "readback", "retain"})
+            n.require(
+                type(value["revision"]) is int
+                and 0 <= value["revision"] <= config.get("max_revision_rounds", 1)
+            )
+            allowed = (
+                {"science", "classify_provisional", "review", "correction"}
+                if phase == "provisional"
+                else {
+                    "classify_reconciled",
+                    "review",
+                    "correction",
+                    "publish",
+                    "readback",
+                    "retain",
+                }
+            )
             n.require(value["next_stage"] in allowed | {None})
             return value
 
@@ -761,14 +901,22 @@ def coordinate(
             started = time.monotonic()
             outcome = None
             failure = None
-            staged['journal'](row,stem+'-start.json',{
-                'event_kind':'stage-start','sequence':sequence[key],
-                "item_key": key, "stage": stage_name, "phase": phase,
-                "intent": config.get("invocation_intent"),
-                "selection": config.get("selection_ref"),
-                "input": reference, "started": started,
-                "execution_source_pins": stage_execution_pins,
-            })
+            staged["journal"](
+                row,
+                stem + "-start.json",
+                {
+                    "event_kind": "stage-start",
+                    "sequence": sequence[key],
+                    "item_key": key,
+                    "stage": stage_name,
+                    "phase": phase,
+                    "intent": config.get("invocation_intent"),
+                    "selection": config.get("selection_ref"),
+                    "input": reference,
+                    "started": started,
+                    "execution_source_pins": stage_execution_pins,
+                },
+            )
             try:
                 check_pause(root / "PAUSE")
                 admission()
@@ -776,7 +924,10 @@ def coordinate(
                     # Reuse the existing real science actor (including native
                     # actor journals/scope/borrow) on THIS same bounded pool.
                     outcome = science(row)
-                    if outcome["status"] in {"held-do-not-replay", "ineligible-before-provider"}:
+                    if outcome["status"] in {
+                        "held-do-not-replay",
+                        "ineligible-before-provider",
+                    }:
                         return outcome
                     outcome = staged["science_ready"](row, outcome)
                 else:
@@ -794,16 +945,25 @@ def coordinate(
                 create_pause(root / "PAUSE")
                 raise
             finally:
-                staged['journal'](row,stem+'-end.json',{
-                    'event_kind':'stage-end','sequence':sequence[key],
-                    "item_key": key, "stage": stage_name, "phase": phase,
-                    "input": reference, "output": outcome,
-                    "intent": config.get("invocation_intent"),
-                    "selection": config.get("selection_ref"),
-                    "execution_source_pins": stage_execution_pins,
-                    "started": started, "ended": time.monotonic(),
-                    "exception_class": failure,
-                })
+                staged["journal"](
+                    row,
+                    stem + "-end.json",
+                    {
+                        "event_kind": "stage-end",
+                        "sequence": sequence[key],
+                        "item_key": key,
+                        "stage": stage_name,
+                        "phase": phase,
+                        "input": reference,
+                        "output": outcome,
+                        "intent": config.get("invocation_intent"),
+                        "selection": config.get("selection_ref"),
+                        "execution_source_pins": stage_execution_pins,
+                        "started": started,
+                        "ended": time.monotonic(),
+                        "exception_class": failure,
+                    },
+                )
 
         def drive(pool, wave, phase, frozen):
             pending = {}
@@ -812,7 +972,9 @@ def coordinate(
                 key = row["item_key"]
                 prior = stage_items.get(key)
                 checkpoint = (final_checkpoints or {}).get(key)
-                reference = staged["seed"](row, phase, prior, checkpoint, continuation_record, frozen)
+                reference = staged["seed"](
+                    row, phase, prior, checkpoint, continuation_record, frozen
+                )
                 states[key] = reference
                 inspect(row, reference, phase)
             while states or pending:
@@ -820,7 +982,10 @@ def coordinate(
                 # Selected-order refill is deterministic; provider completions
                 # may overlap and provisional taxonomy callbacks own merging.
                 if not stopped.is_set():
-                    active_review = sum(stage_name in {"review", "correction"} for _, stage_name in pending.values())
+                    active_review = sum(
+                        stage_name in {"review", "correction"}
+                        for _, stage_name in pending.values()
+                    )
                     for row in wave:
                         key = row["item_key"]
                         if key not in states or len(pending) >= workers:
@@ -831,9 +996,14 @@ def coordinate(
                             stage_items[key] = reference
                             del states[key]
                             continue
-                        if stage_name in {"review", "correction"} and active_review >= review_workers:
+                        if (
+                            stage_name in {"review", "correction"}
+                            and active_review >= review_workers
+                        ):
                             continue
-                        future = pool.submit(advance, row, reference, phase, stage_name, frozen)
+                        future = pool.submit(
+                            advance, row, reference, phase, stage_name, frozen
+                        )
                         pending[future] = (key, stage_name)
                         del states[key]
                         if stage_name in {"review", "correction"}:
@@ -850,7 +1020,8 @@ def coordinate(
                         reference = future.result()
                         stage_items[key] = reference
                         if reference.get("status") == "ineligible-before-provider":
-                            continue  # explicit finite local refusal, never seed/classify
+                            # explicit finite local refusal, never seed/classify
+                            continue
                         if reference.get("status") == "held-do-not-replay":
                             stopped.set()
                             create_pause(root / "PAUSE")
@@ -860,13 +1031,19 @@ def coordinate(
                         stopped.set()
                         create_pause(root / "PAUSE")
                         stage_items[key] = {
-                            "item_key": key, "status": "held-do-not-replay",
-                            "outcome": "UNKNOWN", "exception_class": type(error).__name__,
+                            "item_key": key,
+                            "status": "held-do-not-replay",
+                            "outcome": "UNKNOWN",
+                            "exception_class": type(error).__name__,
                             "exception_locations": exception_locations(error),
-                            "failed_stage": stage_name, "phase": phase,
+                            "failed_stage": stage_name,
+                            "phase": phase,
                         }
-                        n.save_new(Path(config.get("held_output_dir", root)) /
-                                   ("FINAL-HELD-" + key + ".json"), stage_items[key])
+                        n.save_new(
+                            Path(config.get("held_output_dir", root))
+                            / ("FINAL-HELD-" + key + ".json"),
+                            stage_items[key],
+                        )
 
         # Initial seeding adopts existing native science or selects the real
         # science actor on this SAME executor. It may NOT infer
@@ -879,11 +1056,18 @@ def coordinate(
                 for offset in range(0, len(scheduled_rows), wave_size):
                     if stopped.is_set():
                         break
-                    drive(pool, scheduled_rows[offset:offset + wave_size], "provisional", None)
+                    drive(
+                        pool,
+                        scheduled_rows[offset : offset + wave_size],
+                        "provisional",
+                        None,
+                    )
                 if not stopped.is_set():
                     check_pause(root / "PAUSE")
                     admission()
-                    closed = staged["close"](tuple(stage_items[row["item_key"]] for row in scheduled_rows))
+                    closed = staged["close"](
+                        tuple(stage_items[row["item_key"]] for row in scheduled_rows)
+                    )
                     while True:
                         tasks = iter(staged["adjudications"](closed))
                         active = {}
@@ -891,7 +1075,11 @@ def coordinate(
                         exhausted = False
                         sequence_number = 0
                         while active or not exhausted:
-                            while not exhausted and not stopped.is_set() and len(active) < workers:
+                            while (
+                                not exhausted
+                                and not stopped.is_set()
+                                and len(active) < workers
+                            ):
                                 try:
                                     task = next(tasks)
                                 except StopIteration:
@@ -916,19 +1104,33 @@ def coordinate(
                             if stopped.is_set():
                                 exhausted = True
                         if stopped.is_set():
-                            raise RuntimeError("native epoch adjudication held; no reconcile/retry")
+                            raise RuntimeError(
+                                "native epoch adjudication held; no reconcile/retry"
+                            )
                         # freeze is now short, deterministic custody/CAS only. All
                         # category/model calls completed outside the shared lock.
-                        frozen = staged["freeze"](closed, tuple(adjudications[i] for i in sorted(adjudications)))
+                        frozen = staged["freeze"](
+                            closed,
+                            tuple(adjudications[i] for i in sorted(adjudications)),
+                        )
                         if frozen.get("state") != "RECONCILIATION_COLLECTION_PENDING":
                             break
                         closed = frozen
-                    final_rows = [row for row in scheduled_rows
-                                  if stage_items[row["item_key"]].get("status") != "ineligible-before-provider"]
+                    final_rows = [
+                        row
+                        for row in scheduled_rows
+                        if stage_items[row["item_key"]].get("status")
+                        != "ineligible-before-provider"
+                    ]
                     for offset in range(0, len(final_rows), wave_size):
                         if stopped.is_set():
                             break
-                        drive(pool, final_rows[offset:offset + wave_size], "reconciled", frozen)
+                        drive(
+                            pool,
+                            final_rows[offset : offset + wave_size],
+                            "reconciled",
+                            frozen,
+                        )
             except BaseException:
                 stopped.set()
                 create_pause(root / "PAUSE")
@@ -939,7 +1141,10 @@ def coordinate(
             key = row["item_key"]
             if key in stage_items:
                 item = stage_items[key]
-                if item.get("status") not in {"held-do-not-replay", "ineligible-before-provider"}:
+                if item.get("status") not in {
+                    "held-do-not-replay",
+                    "ineligible-before-provider",
+                }:
                     item = staged["settled"](row, item, stopped.is_set())
                 items.append(item)
             else:
@@ -980,23 +1185,34 @@ def coordinate(
                     ],
                     "science_reused": True,
                 }
-                for row in wave if row['item_key'] in final_checkpoints
+                for row in wave
+                if row["item_key"] in final_checkpoints
             ]
             for item in ready:
-                checkpoint = final_checkpoints[item['item_key']]
-                if checkpoint['mode'] == 'completed-preserved':
-                    from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
+                checkpoint = final_checkpoints[item["item_key"]]
+                if checkpoint["mode"] == "completed-preserved":
+                    from millefeuille.domain.ordinary_mixed_resume import (
+                        verify_completed_checkpoint,
+                    )
+
                     completed = verify_completed_checkpoint(checkpoint)
-                    n.require(completed['science_receipt'] == item['science_receipt'])
-                    item.update(status=completed['status'], final_receipt=checkpoint['completed_reference'], completion_reused=True)
+                    n.require(completed["science_receipt"] == item["science_receipt"])
+                    item.update(
+                        status=completed["status"],
+                        final_receipt=checkpoint["completed_reference"],
+                        completion_reused=True,
+                    )
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = [pool.submit(science, row) for row in wave
-                           if row['item_key'] not in final_checkpoints]
+                futures = [
+                    pool.submit(science, row)
+                    for row in wave
+                    if row["item_key"] not in final_checkpoints
+                ]
                 try:
                     ready.extend(future.result() for future in as_completed(futures))
                 except BaseException:
                     stopped.set()
-                    create_pause(root / 'PAUSE')
+                    create_pause(root / "PAUSE")
                     raise
         else:
             n.require(continuation_record is None)
@@ -1024,8 +1240,9 @@ def coordinate(
                     completion = checkpoint["completed_reference"]
                     try:
                         verified = verify_completed(completion)
-                        n.require(verified["science_receipt"] == item[
-                            "science_receipt"])
+                        n.require(
+                            verified["science_receipt"] == item["science_receipt"]
+                        )
                         n.require(
                             verified["status"]
                             == "scientific-publication-verified-no-local-pdf"
@@ -1044,7 +1261,10 @@ def coordinate(
             try:
                 check_pause(root / "PAUSE")
                 admission()
-                if final_checkpoints is not None and item["item_key"] in final_checkpoints:
+                if (
+                    final_checkpoints is not None
+                    and item["item_key"] in final_checkpoints
+                ):
                     n.require(continuation_record is not None)
                     final_actor_started = time.monotonic()
                     n.save_new(
@@ -1078,19 +1298,23 @@ def coordinate(
                         memory_dir=config.get("memory_dir"),
                         max_revision_rounds=config.get("max_revision_rounds", 1),
                         historical=[Path(p) for p in config["historical_taxonomy"]],
-                        **({'mixed_continuation': continuation_record}
-                           if final_checkpoints is not None
-                           and item['item_key'] in final_checkpoints
-                           and final_checkpoints[item['item_key']]['mode'] == 'sealed-science-resume'
-                           else {}),
+                        **(
+                            {"mixed_continuation": continuation_record}
+                            if final_checkpoints is not None
+                            and item["item_key"] in final_checkpoints
+                            and final_checkpoints[item["item_key"]]["mode"]
+                            == "sealed-science-resume"
+                            else {}
+                        ),
                         **(
                             {
                                 "final_checkpoint": final_checkpoints[item["item_key"]],
                                 "continuation_record": continuation_record,
                             }
                             if final_checkpoints is not None
-                            and item['item_key'] in final_checkpoints
-                            and final_checkpoints[item['item_key']]['mode'] != 'sealed-science-resume'
+                            and item["item_key"] in final_checkpoints
+                            and final_checkpoints[item["item_key"]]["mode"]
+                            != "sealed-science-resume"
                             else {}
                         ),
                     )
@@ -1137,12 +1361,23 @@ def coordinate(
     present = {item["item_key"] for item in items}
     for key, checkpoint in (final_checkpoints or {}).items():
         if key not in present:
-            retained = {'item_key': key, 'status': 'science-ready-not-final',
-                        'science_receipt': checkpoint['science_receipt'], 'science_reused': True}
-            if checkpoint['mode'] == 'completed-preserved':
-                from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
+            retained = {
+                "item_key": key,
+                "status": "science-ready-not-final",
+                "science_receipt": checkpoint["science_receipt"],
+                "science_reused": True,
+            }
+            if checkpoint["mode"] == "completed-preserved":
+                from millefeuille.domain.ordinary_mixed_resume import (
+                    verify_completed_checkpoint,
+                )
+
                 completed = verify_completed_checkpoint(checkpoint)
-                retained.update(status=completed['status'], final_receipt=checkpoint['completed_reference'], completion_reused=True)
+                retained.update(
+                    status=completed["status"],
+                    final_receipt=checkpoint["completed_reference"],
+                    completion_reused=True,
+                )
             items.append(retained)
             present.add(key)
     items.extend(
@@ -1293,7 +1528,9 @@ def execute_ordinary(args):
     except Exception as exc:
         from millefeuille.utils.progress import native_progress
 
-        native_progress("result", "failed", exception_class=type(exc).__name__, exit_code=2)
+        native_progress(
+            "result", "failed", exception_class=type(exc).__name__, exit_code=2
+        )
         from millefeuille.credential_provisioning import public_failure
 
         print(

@@ -1,7 +1,9 @@
 """Ordinary reviewed note/tag publication with independent readback, PDFs retained."""
+
 from millefeuille.credentials import credential_value
 from millefeuille.domain.pipeline_receipts import save as save_artifact
-import asyncio, time
+import asyncio
+import time
 from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain import clean_writeback as tags
 from millefeuille.domain.clean_final import prepare, verify
@@ -12,7 +14,9 @@ from millefeuille.domain.scientific_note import prepare_note
 async def fresh_check(c, after_note, expected_tags, note_key):
     snapshot = await tags.fresh_snapshot(c["key"], c["library"], "user")
     tags.validate(after_note, snapshot, expected_tags, c["key"], c["library"], "user")
-    reader = n.Transport(credential_value("ZOTERO_READ_KEY", stage="writeback"), time.monotonic() + 120)
+    reader = n.Transport(
+        credential_value("ZOTERO_READ_KEY", stage="writeback"), time.monotonic() + 120
+    )
     try:
         actual, _ = await reader.request(
             "GET", "/users/" + c["library"] + "/items/" + note_key
@@ -29,6 +33,7 @@ async def fresh_check(c, after_note, expected_tags, note_key):
         return snapshot
     finally:
         await reader.close()
+
 
 def effective_lineage(context, inputs, authority, dest):
     """Follow only canonical immutable store predecessors, never scan files."""
@@ -86,8 +91,14 @@ def effective_lineage(context, inputs, authority, dest):
     provenance = {
         "root_id": initial["registry_id"],
         "initialization_sha256": n.sha(n.read_bytes(initial_path)),
-        input_field: (authority["input_sha256"] if authority is not None else
-                      {str(path): n.sha(n.read_bytes(path)) for path in inputs["historical"] + inputs["lineage"]}),
+        input_field: (
+            authority["input_sha256"]
+            if authority is not None
+            else {
+                str(path): n.sha(n.read_bytes(path))
+                for path in inputs["historical"] + inputs["lineage"]
+            }
+        ),
         "effective_chain_paths": chain,
         "effective_chain_sha256": pins,
         "effective_chain_identities": sorted(identities),
@@ -110,9 +121,11 @@ def effective_lineage(context, inputs, authority, dest):
     save_artifact(saved_path, provenance)
     return chain, provenance
 
+
 async def write_and_verify(c, inputs, authority=None, *, operator_live=False):
     n.require(authority is None and operator_live is True)
     from millefeuille.domain.request_recovery import _normal_stage_scope, _root
+
     _normal_stage_scope(_root(c["run"]))
     from millefeuille.domain.scientific_revision import note_directory
 
@@ -148,7 +161,11 @@ async def write_and_verify(c, inputs, authority=None, *, operator_live=False):
     }
     # Exercise all native deterministic ancestry/inventory/tag checks BEFORE POST.
     plan = await tags.execute(
-        context, (None if operator_live else dest / "TAG-AUTHORITY.json"), lineage, live=False, **args
+        context,
+        (None if operator_live else dest / "TAG-AUTHORITY.json"),
+        lineage,
+        live=False,
+        **args,
     )
     if plan["status"] == "replayed-read-only":
         saved_plan = n.load(dest / "TAG-PREPLAN.json")
@@ -192,7 +209,11 @@ async def write_and_verify(c, inputs, authority=None, *, operator_live=False):
     save_artifact(dest / "AFTER-NOTE.json", after_note)
     args["snapshot_path"] = dest / "AFTER-NOTE.json"
     after_plan = await tags.execute(
-        context, (None if operator_live else dest / "TAG-AUTHORITY.json"), lineage, live=False, **args
+        context,
+        (None if operator_live else dest / "TAG-AUTHORITY.json"),
+        lineage,
+        live=False,
+        **args,
     )
     n.require(
         after_plan["binding"] == plan["binding"] and after_plan["tags"] == plan["tags"]
@@ -217,7 +238,11 @@ async def write_and_verify(c, inputs, authority=None, *, operator_live=False):
 
     admit(c["run"], n.safe_path(c["entry"]["taxonomy_store"]))
     tagged = await tags.execute(
-        context, (None if operator_live else dest / "TAG-AUTHORITY.json"), lineage, live=True, **args
+        context,
+        (None if operator_live else dest / "TAG-AUTHORITY.json"),
+        lineage,
+        live=True,
+        **args,
     )
     n.require(tagged["status"] in {"verified", "replayed-read-only"})
     save_artifact(dest / "TAG-RESULT.json", tagged)
@@ -228,17 +253,35 @@ async def write_and_verify(c, inputs, authority=None, *, operator_live=False):
         )
     return result, after_note, plan
 
-def complete(run, store, authority_path=None, inputs=None, *, prepared=None, retain_pdfs=False, operator_live=False):
+
+def complete(
+    run,
+    store,
+    authority_path=None,
+    inputs=None,
+    *,
+    prepared=None,
+    retain_pdfs=False,
+    operator_live=False,
+):
     n.require(authority_path is None and operator_live is True and inputs is not None)
     from millefeuille.domain.request_recovery import _normal_stage_scope, _root
+
     _normal_stage_scope(_root(run))
     c = prepared if prepared is not None else prepare_note(run, store)
-    result, after_note, plan = asyncio.run(write_and_verify(c, inputs, operator_live=True))
+    result, after_note, plan = asyncio.run(
+        write_and_verify(c, inputs, operator_live=True)
+    )
     from millefeuille.domain.scientific_revision import note_directory
+
     dest = note_directory(run, c["entry"].get("revision", 0))
-    receipt = {"status": "publication-verified-pdf-retained", "item_key": c["key"],
-               "run_dir": str(run), "note_key": result["note_key"],
-               "review_sha256": n.sha(n.read_bytes(dest / "review-pass.json")),
-               "cloud_originals_preserved": True}
+    receipt = {
+        "status": "publication-verified-pdf-retained",
+        "item_key": c["key"],
+        "run_dir": str(run),
+        "note_key": result["note_key"],
+        "review_sha256": n.sha(n.read_bytes(dest / "review-pass.json")),
+        "cloud_originals_preserved": True,
+    }
     save_artifact(dest / "PUBLICATION.json", receipt)
     return receipt

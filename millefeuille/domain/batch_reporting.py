@@ -138,9 +138,7 @@ def paper(run, *, store=None):
                 payload = intent["payload"]
                 n.require(type(payload) is list and len(payload) == 1)
                 library = str(intent["parent_before"]["library"]["id"])
-                n.verify_note(
-                    result["note"], {"library": library, "payload": payload}
-                )
+                n.verify_note(result["note"], {"library": library, "payload": payload})
                 n.require(result["note"]["version"] == result["note_version"])
                 n.require(
                     result["status"] == "written-verified"
@@ -314,9 +312,7 @@ def aggregate_outcomes(rows, observations):
     }
     return {
         **cleanup_counts(rows),
-        "unresolved_items": sum(
-            not publication_success(r["status"]) for r in rows
-        ),
+        "unresolved_items": sum(not publication_success(r["status"]) for r in rows),
         "unknown_provider_items": len(unknown),
         "unknown_provider_effects": sum(unknown.values()),
         "processed_items": sum(v["processed"] for v in observations.values()),
@@ -402,55 +398,105 @@ def exception_locations(error):
 def native_paper(reference, *, store=None):
     """Report the actual typed native chain, never old clean-final witnesses."""
     from millefeuille.domain import parallel_stage_receipts as j
-    from millefeuille.domain.parallel_native_stages import NativeStageDriver, verify_native_readback
+    from millefeuille.domain.parallel_native_stages import (
+        NativeStageDriver,
+        verify_native_readback,
+    )
     from millefeuille.domain.postrun_reuse import _ref
     from millefeuille.domain.pipeline_receipts import admission_records
-    value = j.verify(reference); bound = j.verify_binding(value['binding'])
-    result = paper(n.safe_path(bound['run_dir']), store=store)
-    native_root = Path(bound['root']); paper_root = Path(bound['run_dir']).parent.parent
-    prefix = str(native_root.relative_to(paper_root)) + '/'
+
+    value = j.verify(reference)
+    bound = j.verify_binding(value["binding"])
+    result = paper(n.safe_path(bound["run_dir"]), store=store)
+    native_root = Path(bound["root"])
+    paper_root = Path(bound["run_dir"]).parent.parent
+    prefix = str(native_root.relative_to(paper_root)) + "/"
     # Generic old reporter cannot parse epoch decision/provider protocol. Replace
     # only its own native-stage entries after exact typed chain authentication.
-    attempts = [a for a in result['attempts'] if not a['intent'].startswith(prefix)]
-    responses = [r for r in result['responses'] if not r['path'].startswith(prefix)]
-    for path in sorted(native_root.rglob('*-request.json')):
-        root = path.parent; name = path.name
-        response_path = path.with_name(name.replace('-request.json','-response.json'))
-        finished = path.with_name(name.replace('-request.json','-finished.json'))
-        effect, usage, response_ref = 'unknown', 'UNKNOWN', None
+    attempts = [a for a in result["attempts"] if not a["intent"].startswith(prefix)]
+    responses = [r for r in result["responses"] if not r["path"].startswith(prefix)]
+    for path in sorted(native_root.rglob("*-request.json")):
+        root = path.parent
+        name = path.name
+        response_path = path.with_name(name.replace("-request.json", "-response.json"))
+        finished = path.with_name(name.replace("-request.json", "-finished.json"))
+        effect, usage, response_ref = "unknown", "UNKNOWN", None
         if finished.exists():
             f = n.load(finished)
-            n.require(f['response'] == _ref(response_path))
-            n.require(n.load(f['intent']['path'])['request_sha256'] == n.sha(n.read_bytes(path)))
+            n.require(f["response"] == _ref(response_path))
+            n.require(
+                n.load(f["intent"]["path"])["request_sha256"]
+                == n.sha(n.read_bytes(path))
+            )
             # c._epoch_verify_proposal/real predecessor verification above has
             # already authenticated the exact Decision/category output protocol.
-            effect, response_ref = 'definitive-response', str(response_path.relative_to(paper_root))
+            effect, response_ref = (
+                "definitive-response",
+                str(response_path.relative_to(paper_root)),
+            )
         elif response_path.exists():
-            usage = _response(path,response_path)
-            effect, response_ref = 'definitive-response', str(response_path.relative_to(paper_root))
-        attempts.append({'intent':str(path.relative_to(paper_root)), 'kind':'model',
-                         'effect':effect,'response':response_ref,'admission':admission_records(path)})
+            usage = _response(path, response_path)
+            effect, response_ref = (
+                "definitive-response",
+                str(response_path.relative_to(paper_root)),
+            )
+        attempts.append(
+            {
+                "intent": str(path.relative_to(paper_root)),
+                "kind": "model",
+                "effect": effect,
+                "response": response_ref,
+                "admission": admission_records(path),
+            }
+        )
         if response_ref is not None:
-            responses.append({'path':response_ref,'usage':usage})
-    published = value['stage'] in {'retain','readback'} and value['next_stage'] is None
+            responses.append({"path": response_ref, "usage": usage})
+    published = value["stage"] in {"retain", "readback"} and value["next_stage"] is None
     if published:
-        readback = value if value['stage'] == 'readback' else j.verify(value['predecessor'])
-        verify_native_readback(readback['evidence']['publication'],readback['evidence']['readback'])
-        p = j.checked(readback['evidence']['publication']); directory=Path(readback['evidence']['publication']['path']).parent
-        for filename,kind in [('standalone-writeback-NOTE.json','note'),('tag-intent.json','taxonomy-tag')]:
-            path=directory/filename; n.require(path.exists())
+        readback = (
+            value if value["stage"] == "readback" else j.verify(value["predecessor"])
+        )
+        verify_native_readback(
+            readback["evidence"]["publication"], readback["evidence"]["readback"]
+        )
+        p = j.checked(readback["evidence"]["publication"])
+        directory = Path(readback["evidence"]["publication"]["path"]).parent
+        for filename, kind in [
+            ("standalone-writeback-NOTE.json", "note"),
+            ("tag-intent.json", "taxonomy-tag"),
+        ]:
+            path = directory / filename
+            n.require(path.exists())
             # ExactItemWriter and typed independent readback establish the
             # definitive effect/no-op; no nonexistent legacy note root is used.
-            attempts.append({'intent':str(path.relative_to(paper_root)),'kind':kind,
-                             'effect':'definitive-publication',
-                             'response':str(Path(readback['evidence']['publication']['path']).relative_to(paper_root)),
-                             'admission':admission_records(path)})
-    result.update(attempts=attempts,request_intents=[a['intent'] for a in attempts],
-        responses=responses,actual_usage=[r['usage'] for r in responses] or 'UNKNOWN',
-        attempt_count=sum(a['effect']!='not-started' for a in attempts),
-        definitive_response_count=sum(a['effect'].startswith('definitive') for a in attempts),
-        unknown_effect_count=sum(a['effect']=='unknown' for a in attempts),
-        processed=True,published=published,independently_verified=published,
-        native_stage_receipt=reference,legacy_final_chain_claimed=False,
-        actual_cost='UNKNOWN')
+            attempts.append(
+                {
+                    "intent": str(path.relative_to(paper_root)),
+                    "kind": kind,
+                    "effect": "definitive-publication",
+                    "response": str(
+                        Path(readback["evidence"]["publication"]["path"]).relative_to(
+                            paper_root
+                        )
+                    ),
+                    "admission": admission_records(path),
+                }
+            )
+    result.update(
+        attempts=attempts,
+        request_intents=[a["intent"] for a in attempts],
+        responses=responses,
+        actual_usage=[r["usage"] for r in responses] or "UNKNOWN",
+        attempt_count=sum(a["effect"] != "not-started" for a in attempts),
+        definitive_response_count=sum(
+            a["effect"].startswith("definitive") for a in attempts
+        ),
+        unknown_effect_count=sum(a["effect"] == "unknown" for a in attempts),
+        processed=True,
+        published=published,
+        independently_verified=published,
+        native_stage_receipt=reference,
+        legacy_final_chain_claimed=False,
+        actual_cost="UNKNOWN",
+    )
     return result

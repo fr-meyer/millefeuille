@@ -381,10 +381,12 @@ def main(argv=None):
 
         terminal_require(terminal_sys.dont_write_bytecode is True)
         value = verify_existing_completed_pair(
-            {"path": str(args.invocation_intent), "sha256": args.invocation_intent_sha256},
+            {
+                "path": str(args.invocation_intent),
+                "sha256": args.invocation_intent_sha256,
+            },
             [{"path": path, "sha256": pin} for path, pin in args.completion],
-            {"path": args.reader_source_pins[0],
-             "sha256": args.reader_source_pins[1]},
+            {"path": args.reader_source_pins[0], "sha256": args.reader_source_pins[1]},
         )
         print(terminal_json.dumps(value, sort_keys=True))
         return 0

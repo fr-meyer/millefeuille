@@ -172,7 +172,6 @@ def admit_tail_capacity(run, successor, intent, done):
         n.canonical(completed)
 
 
-
 def validate_preunlink(run, successor):
     """Recompute the real canonical chain BEFORE exclusive07 and any unlink."""
     from millefeuille.domain.clean_cards import validate_export
@@ -350,9 +349,16 @@ def verify_witness(run, successor, *, completed_reader_pins=None):
     n.require(committed["execution_authority"] is False)
     n.require(committed["run_dir"] == str(run))
     n.require(committed["binding"] == n.load(run.parent.parent / "reservation.json"))
-    if isinstance(completed_reader_pins, dict) and completed_reader_pins.get('schema') == 'millefeuille-qualified-standalone-publication-reader/v1':
+    if (
+        isinstance(completed_reader_pins, dict)
+        and completed_reader_pins.get("schema")
+        == "millefeuille-qualified-standalone-publication-reader/v1"
+    ):
         from millefeuille.domain.postrun_reuse import _ref
-        n.require(completed_reader_pins['witness'] == _ref(run / '07-retention-intent.json'))
+
+        n.require(
+            completed_reader_pins["witness"] == _ref(run / "07-retention-intent.json")
+        )
     if committed["source_pins"] != _completed_reader_source(completed_reader_pins):
         from millefeuille.domain.deferred_final import (
             RETIREMENT_INPUT,
@@ -364,7 +370,12 @@ def verify_witness(run, successor, *, completed_reader_pins=None):
         historical = read_role(marker)
         n.require(committed["kind"] == "deferred-completion")
         n.require(committed["chain"]["retirement_execution"] == marker)
-        n.require(committed["source_pins"] == retirement_reader_pins(run, historical, completed_reader_pins=completed_reader_pins))
+        n.require(
+            committed["source_pins"]
+            == retirement_reader_pins(
+                run, historical, completed_reader_pins=completed_reader_pins
+            )
+        )
     paper = run.parent.parent
     witness = committed["paper_files"]
     deleted = {str(path.relative_to(paper)) for path in _pdf_paths(run)}
@@ -383,6 +394,7 @@ def verify_witness(run, successor, *, completed_reader_pins=None):
         tails.add(completed)
     n.require(not (set(witness) & tails))
     from millefeuille.domain.retained_native_metadata import retention_extension
+
     base = (set(witness) - deleted) | tails
     extension = retention_extension(run, committed, current, base)
     n.require(set(current) == base | extension)
@@ -426,7 +438,9 @@ def committed_chain(run, *, completed_reader_pins=None):
     _completion_shape(chain)
     n.require(chain["writeback"] is True)
     n.require(chain["science_receipt"] == _ref(run / RECEIPT))
-    science = read_sealed(chain["science_receipt"], completed_reader_pins=completed_reader_pins)
+    science = read_sealed(
+        chain["science_receipt"], completed_reader_pins=completed_reader_pins
+    )
     # Producer provenance is the immutable sealed science map; the current
     # reader/witness map was independently checked by verify_witness above.
     n.require(chain["source_pins"] == science["source_pins"])
@@ -438,18 +452,27 @@ def committed_chain(run, *, completed_reader_pins=None):
         retirement_execution,
     )
 
-    if 'mixed_wave_execution' in chain:
+    if "mixed_wave_execution" in chain:
         from millefeuille.domain.ordinary_mixed_resume import validate_execution
-        validate_execution(chain['mixed_wave_execution'], science)
+
+        validate_execution(chain["mixed_wave_execution"], science)
     elif chain["source_pins"] != source_pins():
         from millefeuille.domain.deferred_final import _completed_reader_source
+
         qualified_historical = (
-            isinstance(completed_reader_pins, dict) and
-            completed_reader_pins.get('schema') == 'millefeuille-qualified-completed-reader/v1' and
-            chain['source_pins'] == _completed_reader_source(completed_reader_pins))
+            isinstance(completed_reader_pins, dict)
+            and completed_reader_pins.get("schema")
+            == "millefeuille-qualified-completed-reader/v1"
+            and chain["source_pins"] == _completed_reader_source(completed_reader_pins)
+        )
         if not qualified_historical:
             n.require(n.sha(n.canonical(chain["source_pins"])) == FINAL_TAIL_PRODUCER)
-            n.require(chain["final_tail_execution"] == final_tail_execution(run, science, completed_reader_pins=completed_reader_pins))
+            n.require(
+                chain["final_tail_execution"]
+                == final_tail_execution(
+                    run, science, completed_reader_pins=completed_reader_pins
+                )
+            )
     marker = chain.get("retirement_execution")
     if chain.get("final_tail_execution", {}).get("sha256") == R29_EXECUTION:
         n.require(marker is not None)

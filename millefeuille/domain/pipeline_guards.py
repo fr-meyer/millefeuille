@@ -1,4 +1,5 @@
 """Native filesystem fences and fair local admission, no background service."""
+
 from contextlib import contextmanager
 from contextvars import ContextVar
 import fcntl
@@ -166,6 +167,7 @@ def fence(store, authority_path, keys, policy):
             if path.exists():
                 if n.load(path) != value:
                     from millefeuille.domain.batch_retry import successor
+
                     successor(store, authority_path, key, value)
             else:
                 n.save_new(path, value)
@@ -418,7 +420,13 @@ def activation_preflight(root, store, cfg):
 
     if not reuse_only():
         for name in ("MISTRAL_API_KEY", "OPENAI_API_KEY"):
-            n.require(bool(credential_value(name, stage="ocr" if name == "MISTRAL_API_KEY" else "decisions")))
+            n.require(
+                bool(
+                    credential_value(
+                        name, stage="ocr" if name == "MISTRAL_API_KEY" else "decisions"
+                    )
+                )
+            )
         generation_preflight()
     if cfg.scientific_fullcycle:
         n.require(bool(credential_value("ZOTERO_WRITE_KEY", stage="writeback")))

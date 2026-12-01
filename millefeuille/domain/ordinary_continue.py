@@ -70,12 +70,15 @@ def _native_entries(path):
         before = os.fstat(fd)
         n.require(stat.S_ISDIR(before.st_mode))
         with os.scandir(fd) as entries:
-            records = [(entry.name, entry.stat(follow_symlinks=False)) for entry in
-                entries]
-        n.require(attributes(before) == attributes(os.fstat(fd)) == attributes(path.
-            lstat()))
-        n.require(before.st_atime_ns == os.fstat(fd).st_atime_ns == path.lstat().
-            st_atime_ns)
+            records = [
+                (entry.name, entry.stat(follow_symlinks=False)) for entry in entries
+            ]
+        n.require(
+            attributes(before) == attributes(os.fstat(fd)) == attributes(path.lstat())
+        )
+        n.require(
+            before.st_atime_ns == os.fstat(fd).st_atime_ns == path.lstat().st_atime_ns
+        )
         return sorted(records)
     finally:
         os.close(fd)
@@ -109,11 +112,13 @@ def census(root):
             else:
                 n.require(stat.S_ISREG(status.st_mode))
                 observed = ref(path)
-                records.append({
-                    "path": str(path.relative_to(root)),
-                    "bytes": int(observed["custody"]["size"]),
-                    "sha256": observed["sha256"],
-                })
+                records.append(
+                    {
+                        "path": str(path.relative_to(root)),
+                        "bytes": int(observed["custody"]["size"]),
+                        "sha256": observed["sha256"],
+                    }
+                )
     return sorted(records, key=lambda row: row["path"])
 
 
@@ -182,25 +187,57 @@ def reconcile(args, library, roots, *, root_owner_fd=None):
 
     report_ref = state_ref(args.pre_effect_reconciliation)
     report = json_reference(report_ref)
-    if any(getattr(args, name, None) is not None for name in
-           ('resume_pre_handoff_denial', 'resume_pre_handoff_denial_sha256')):
-        n.require(type(report.get('terminal_recovery')) is dict and
-                  report['terminal_recovery'].get('schema') ==
-                  'millefeuille-native-stopped-terminal-plan/v1')
-    if (report.get('metadata_only_recovery') or {}).get('schema') == 'millefeuille-native-nested-first-binding-recovery/v1':
-        from millefeuille.domain.ordinary_nested_binding_resume import reconcile as nested_reconcile
-        return nested_reconcile(report,args,library,roots,report_ref,root_owner_fd=root_owner_fd)
-    if report.get('metadata_only_recovery',{}).get('schema') == 'millefeuille-native-stopped-six-seed-recovery/v1':
+    if any(
+        getattr(args, name, None) is not None
+        for name in ("resume_pre_handoff_denial", "resume_pre_handoff_denial_sha256")
+    ):
+        n.require(
+            type(report.get("terminal_recovery")) is dict
+            and report["terminal_recovery"].get("schema")
+            == "millefeuille-native-stopped-terminal-plan/v1"
+        )
+    if (report.get("metadata_only_recovery") or {}).get(
+        "schema"
+    ) == "millefeuille-native-nested-first-binding-recovery/v1":
+        from millefeuille.domain.ordinary_nested_binding_resume import (
+            reconcile as nested_reconcile,
+        )
+
+        return nested_reconcile(
+            report, args, library, roots, report_ref, root_owner_fd=root_owner_fd
+        )
+    if (
+        report.get("metadata_only_recovery", {}).get("schema")
+        == "millefeuille-native-stopped-six-seed-recovery/v1"
+    ):
         from millefeuille.domain import ordinary_seeded_prefix_resume as seeded
-        return seeded.reconcile(report,args,library,roots,report_ref,root_owner_fd=root_owner_fd)
-    if report.get('metadata_only_recovery',{}).get('schema') == 'millefeuille-native-post-first-binding-recovery/v1':
+
+        return seeded.reconcile(
+            report, args, library, roots, report_ref, root_owner_fd=root_owner_fd
+        )
+    if (
+        report.get("metadata_only_recovery", {}).get("schema")
+        == "millefeuille-native-post-first-binding-recovery/v1"
+    ):
         from millefeuille.domain import ordinary_post_binding_resume as post_binding
-        return post_binding.reconcile(report,args,library,roots,report_ref,root_owner_fd=root_owner_fd)
-    if report.get('terminal_recovery',{}).get('schema') == 'millefeuille-native-stopped-terminal-plan/v1':
-        from millefeuille.domain.ordinary_stopped_terminal import reconcile as terminal_reconcile
+
+        return post_binding.reconcile(
+            report, args, library, roots, report_ref, root_owner_fd=root_owner_fd
+        )
+    if (
+        report.get("terminal_recovery", {}).get("schema")
+        == "millefeuille-native-stopped-terminal-plan/v1"
+    ):
+        from millefeuille.domain.ordinary_stopped_terminal import (
+            reconcile as terminal_reconcile,
+        )
+
         return terminal_reconcile(args, library, roots, root_owner_fd=root_owner_fd)
-    if report.get('state') == 'MIXED_WAVE_SAME_INTENT':
-        from millefeuille.domain.ordinary_mixed_resume import reconcile as mixed_reconcile
+    if report.get("state") == "MIXED_WAVE_SAME_INTENT":
+        from millefeuille.domain.ordinary_mixed_resume import (
+            reconcile as mixed_reconcile,
+        )
+
         return mixed_reconcile(args, library, roots, report_ref, report)
     if report.get("state") == FINAL_TAIL_STATE:
         return _reconcile_final_tail(args, library, roots, report_ref, report)
@@ -327,8 +364,11 @@ def reconcile(args, library, roots, *, root_owner_fd=None):
 
 def current_scope(context, current):
     """All prior DENY stays; only this invocation's own unstarted custody adds."""
-    if context.get('checkpoint') == 'MIXED_WAVE_SAME_INTENT':
-        from millefeuille.domain.ordinary_mixed_resume import current_scope as mixed_scope
+    if context.get("checkpoint") == "MIXED_WAVE_SAME_INTENT":
+        from millefeuille.domain.ordinary_mixed_resume import (
+            current_scope as mixed_scope,
+        )
+
         return mixed_scope(context, current)
     if context.get("checkpoint") == FINAL_TAIL_STATE:
         _check_final_tail(context)
@@ -389,18 +429,24 @@ def begin(context, child, deadline, fences, *, baseline_lease=None):
     PAUSE at the canonical root path immediately blocks normal workers again.
     """
     root = context["root"]
-    mixed = context.get('checkpoint') == 'MIXED_WAVE_SAME_INTENT'
+    mixed = context.get("checkpoint") == "MIXED_WAVE_SAME_INTENT"
     final_tail = context.get("checkpoint") == FINAL_TAIL_STATE
     if mixed:
-        n.require(census(root) == context['census'])
-        n.require(_census_directories(root) == {
-            str(Path(path).relative_to(root))
-            for path in context['mixed_plan']['output_directories'] if Path(path) != root
-        })
-        for record in context['mixed_plan']['output_directories'].values():
+        n.require(census(root) == context["census"])
+        n.require(
+            _census_directories(root)
+            == {
+                str(Path(path).relative_to(root))
+                for path in context["mixed_plan"]["output_directories"]
+                if Path(path) != root
+            }
+        )
+        for record in context["mixed_plan"]["output_directories"].values():
             pin(record)
     else:
-        exact_census(root, context["census"], final_tail=context if final_tail else None)
+        exact_census(
+            root, context["census"], final_tail=context if final_tail else None
+        )
     for held in context["holds"]:
         pin(held)
     n.require(marker_identity(root / "PAUSE") == context["pause"])
@@ -411,9 +457,10 @@ def begin(context, child, deadline, fences, *, baseline_lease=None):
                 pin(record)
     elif mixed:
         from millefeuille.domain.deferred_final import source_pins
-        n.require(source_pins() == context['mixed_plan']['execution_source_pins'])
-        for value in context['downloads'].values():
-            for record in (*value['files'].values(), *value['directories'].values()):
+
+        n.require(source_pins() == context["mixed_plan"]["execution_source_pins"])
+        for value in context["downloads"].values():
+            for record in (*value["files"].values(), *value["directories"].values()):
                 pin(record)
     else:
         for value in context.get("downloads", {}).values():
@@ -422,16 +469,21 @@ def begin(context, child, deadline, fences, *, baseline_lease=None):
         pin(record)
     record_name = context.get("record_name", "not-started.json")
     ocr_complete = context.get("checkpoint") == "OCR_COMPLETE_SUMMARY_NOT_DISPATCHED"
-    terminal_observation = context.get('_native_terminal_observation')
+    terminal_observation = context.get("_native_terminal_observation")
     if terminal_observation is not None:
-        from millefeuille.domain.ordinary_stopped_terminal import revalidate, materialize
+        from millefeuille.domain.ordinary_stopped_terminal import (
+            revalidate,
+            materialize,
+        )
+
         revalidate(terminal_observation)
     child.mkdir(mode=0o700, parents=True, exist_ok=False)
     if terminal_observation is not None:
         closure = materialize(terminal_observation, child)
-        context['mixed_plan']['terminal_recovery']['closure'] = closure
+        context["mixed_plan"]["terminal_recovery"]["closure"] = closure
     if mixed:
         from millefeuille.domain.ordinary_mixed_resume import establish_baseline
+
         baseline_receipt = establish_baseline(context, child, baseline_lease)
         if baseline_receipt is not None:
             context["baseline_receipt"] = baseline_receipt
@@ -439,7 +491,7 @@ def begin(context, child, deadline, fences, *, baseline_lease=None):
         child / record_name,
         {
             "schema": (
-                'millefeuille-native-mixed-wave-continuation/v1'
+                "millefeuille-native-mixed-wave-continuation/v1"
                 if mixed
                 else "millefeuille-native-final-tail-continuation/v1"
                 if final_tail
@@ -449,12 +501,22 @@ def begin(context, child, deadline, fences, *, baseline_lease=None):
                 if "downloads" in context
                 else "millefeuille-native-not-started/v1"
             ),
-            **({'mixed_plan': context['mixed_plan'],
-                'execution_source_pins': context['mixed_plan']['execution_source_pins'],
-                'final_checkpoint': context['final_checkpoint'],
-                'passive_items': context.get('passive_items', {})} if mixed else {}),
+            **(
+                {
+                    "mixed_plan": context["mixed_plan"],
+                    "execution_source_pins": context["mixed_plan"][
+                        "execution_source_pins"
+                    ],
+                    "final_checkpoint": context["final_checkpoint"],
+                    "passive_items": context.get("passive_items", {}),
+                }
+                if mixed
+                else {}
+            ),
             "outcome": (
-                'MIXED_WAVE_SAME_INTENT' if mixed else FINAL_TAIL_STATE
+                "MIXED_WAVE_SAME_INTENT"
+                if mixed
+                else FINAL_TAIL_STATE
                 if final_tail
                 else "OCR_COMPLETE_SUMMARY_NOT_DISPATCHED"
                 if ocr_complete
@@ -502,7 +564,8 @@ def begin(context, child, deadline, fences, *, baseline_lease=None):
             "basis": (
                 "canonical completed reuse and immutable terminal denials; "
                 "only original untouched items may start; UNKNOWN is not adjudicated"
-                if mixed else (
+                if mixed
+                else (
                     "verified completed science; completed Decision reused; "
                     "exact no-review boundary"
                 )
@@ -1055,13 +1118,15 @@ def _native_final_failure(context):
     completed = json_reference(report["result"])
     n.require(completed["intent"] == context["intent_ref"])
     n.require(completed["selection"] == context["selection_ref"])
-    candidates = [k for k, c in context["final_checkpoint"].items() if c.get(
-        "prior_execution")]
+    candidates = [
+        k for k, c in context["final_checkpoint"].items() if c.get("prior_execution")
+    ]
     n.require(len(candidates) <= 1)
     key = candidates[0] if candidates else min(context["intent"]["keys"])
     checkpoint = context["final_checkpoint"][key]
     n.require(
-        bool(candidates) or checkpoint["mode"]
+        bool(candidates)
+        or checkpoint["mode"]
         in (
             "publication-complete-retirement-pending",
             "retirement-complete-final-pending",
@@ -1145,26 +1210,30 @@ def _final_tail_empty_directories(context):
             "completed-preserved",
         )
     ]
-    classified = [c for c in context["final_checkpoint"].values() if c.get(
-        "prior_execution")]
+    classified = [
+        c for c in context["final_checkpoint"].values() if c.get("prior_execution")
+    ]
     if published and classified:
         from millefeuille.domain.deferred_final import r36_classified_history
         from millefeuille.domain.ordinary_retained import pin_directory
 
         n.require(len(published) == len(classified) == 1)
-        proof = r36_classified_history(Path(classified[0]["run_dir"]), current=True,
-            boundary=True)
+        proof = r36_classified_history(
+            Path(classified[0]["run_dir"]), current=True, boundary=True
+        )
         old = json_reference(proof["handoff"])
         records = dict(old["native_empty_directories"])
         for record in records.values():
             pin_directory(record)
             n.require(record == _empty_native_directory(Path(record["path"])))
         for name in ("category-attempt", "supplemental-category-v1"):
-            candidates = [r for r in proof["directories"].values() if Path(r["path"]).
-                name == name]
+            candidates = [
+                r for r in proof["directories"].values() if Path(r["path"]).name == name
+            ]
             n.require(len(candidates) == 1)
-            records["second-" + name] = _empty_native_directory(Path(candidates[0][
-                "path"]))
+            records["second-" + name] = _empty_native_directory(
+                Path(candidates[0]["path"])
+            )
         if "native_empty_directories" in context:
             n.require(records == context["native_empty_directories"])
         return records
@@ -1337,8 +1406,10 @@ def _final_tail_scope(context, current):
         n.require(alias not in expected_pdf)
         expected_pdf[alias] = n.load(paper / "manifest.json")["source"]["sha256"]
         retired_paths, retired_refs = set(), {}
-        if checkpoint["mode"] in ("retirement-complete-final-pending",
-            "completed-preserved"):
+        if checkpoint["mode"] in (
+            "retirement-complete-final-pending",
+            "completed-preserved",
+        ):
             from millefeuille.domain.clean_retention import (
                 _verification_refs,
                 committed_chain,
@@ -1407,8 +1478,10 @@ def _final_tail_scope(context, current):
             n.require(checkpoint["prior_execution"] == history["execution"])
             for path, record in history["files"].items():
                 pin(record)
-                n.require(path not in authenticated_files or authenticated_files[path]
-                    == record)
+                n.require(
+                    path not in authenticated_files
+                    or authenticated_files[path] == record
+                )
                 authenticated_files[path] = record
             authenticated_dirs.update(history["directories"])
         # Scope records may add only original sealed source/selection/download
@@ -1619,8 +1692,9 @@ def _check_final_tail(context):
         n.require(len(published) == len(classified) == 1)
         n.require(published[0]["mode"] == "completed-preserved")
         n.require(report["retained_guard"]["sha256"] == R36_GUARD)
-        proof = r36_classified_history(Path(classified[0]["run_dir"]), current=True,
-            boundary=True)
+        proof = r36_classified_history(
+            Path(classified[0]["run_dir"]), current=True, boundary=True
+        )
         n.require(proof["guard"] == report["retained_guard"])
         n.require(classified[0]["prior_execution"] == proof["execution"])
         n.require(report["taxonomy_noop_cas"] == proof)
@@ -1642,8 +1716,10 @@ def _check_final_tail(context):
             )
         )
         checkpoint = published[0]
-        if checkpoint["mode"] in ("retirement-complete-final-pending",
-            "completed-preserved"):
+        if checkpoint["mode"] in (
+            "retirement-complete-final-pending",
+            "completed-preserved",
+        ):
             _pin_native_final_failure(guard["native_final_failure"])
         old = _r29_handoff(checkpoint["original_handoff"])
         n.require(report["taxonomy_noop_cas"] == old["taxonomy_noop_cas"])
@@ -1674,8 +1750,10 @@ def _check_final_tail(context):
         n.require(context["downloads"][key]["previous_end"] == previous_end)
     for key, prior in guard.get("reservation_continuations", {}).items():
         checkpoint = context["final_checkpoint"][key]
-        if checkpoint["mode"] in ("retirement-complete-final-pending",
-            "completed-preserved"):
+        if checkpoint["mode"] in (
+            "retirement-complete-final-pending",
+            "completed-preserved",
+        ):
             files, directories = _final_tail_authenticated_files(checkpoint, prior)
         else:
             files, directories = prior["files"], prior["directories"]
@@ -1715,8 +1793,10 @@ def _final_tail_previous_events(report, guard, key, checkpoint, library):
         keys[0]: "publication-complete-retirement-pending",
         keys[1]: "science-ready",
     }
-    classified_mixed = modes == {keys[0]: "completed-preserved", keys[1]:
-        "classified-pre-review"}
+    classified_mixed = modes == {
+        keys[0]: "completed-preserved",
+        keys[1]: "classified-pre-review",
+    }
     if classified_mixed:
         from millefeuille.domain.deferred_final import (
             R36_GUARD,
@@ -1729,13 +1809,21 @@ def _final_tail_previous_events(report, guard, key, checkpoint, library):
         n.require(handoff_ref["sha256"] == R36_HANDOFF)
         handoff = _native_final_handoff(handoff_ref)
         n.require(n.digest(handoff["execution_source_pins"]) == R36_SOURCE)
-        n.require(handoff["intent"] == report["intent"] and handoff["selection"] ==
-            report["selection"])
-        n.require(guard["reservation_continuations"][key]["final_checkpoint"] == handoff
-            ["final_checkpoint"][key])
+        n.require(
+            handoff["intent"] == report["intent"]
+            and handoff["selection"] == report["selection"]
+        )
+        n.require(
+            guard["reservation_continuations"][key]["final_checkpoint"]
+            == handoff["final_checkpoint"][key]
+        )
         pin(guard["continuation_record"])
-        n.require(all(guard["continuation_record"][field] == handoff_ref[field] for
-            field in ("path", "sha256")))
+        n.require(
+            all(
+                guard["continuation_record"][field] == handoff_ref[field]
+                for field in ("path", "sha256")
+            )
+        )
     census_events = {
         str(root / row["path"]): row
         for row in report["output_census"]
@@ -1752,12 +1840,21 @@ def _final_tail_previous_events(report, guard, key, checkpoint, library):
     inherited = not any(present)
     if classified_mixed:
         n.require(not inherited)
-        n.require(set(census_events) == {str(events / (item + suffix)) for item in keys
-            for suffix in ("-start.json", "-end.json")})
-        n.require(prior[keys[0]]["status"] ==
-            "scientific-publication-verified-no-local-pdf")
-        n.require(prior[keys[1]]["status"] == "held-do-not-replay" and prior[keys[1]][
-            "outcome"] == "UNKNOWN")
+        n.require(
+            set(census_events)
+            == {
+                str(events / (item + suffix))
+                for item in keys
+                for suffix in ("-start.json", "-end.json")
+            }
+        )
+        n.require(
+            prior[keys[0]]["status"] == "scientific-publication-verified-no-local-pdf"
+        )
+        n.require(
+            prior[keys[1]]["status"] == "held-do-not-replay"
+            and prior[keys[1]]["outcome"] == "UNKNOWN"
+        )
         n.require(all(prior[item]["science_reused"] is True for item in keys))
     if mixed:
         n.require(
@@ -1979,7 +2076,8 @@ def _reconcile_final_tail(args, library, roots, report_ref, report):
             )
             held = (
                 previous / "held" / ("FINAL-HELD-" + key + ".json")
-                if checkpoint.get("prior_execution") or checkpoint["mode"]
+                if checkpoint.get("prior_execution")
+                or checkpoint["mode"]
                 in (
                     "publication-complete-retirement-pending",
                     "retirement-complete-final-pending",
@@ -2086,7 +2184,8 @@ def _reconcile_final_tail(args, library, roots, report_ref, report):
     context["history"].extend(
         expected
         for expected in guard.get("continuation_history", [])
-        if expected not in (
+        if expected
+        not in (
             report["taxonomy_noop_cas"]["old_pointer"],
             report["taxonomy_noop_cas"].get("predecessor_pointer"),
         )
@@ -2120,8 +2219,10 @@ def _final_tail_authenticated_files(checkpoint, original):
     paper = Path(original["paper"])
     files = dict(original["files"])
     directories = dict(original["directories"])
-    retired = checkpoint["mode"] in ("retirement-complete-final-pending",
-        "completed-preserved")
+    retired = checkpoint["mode"] in (
+        "retirement-complete-final-pending",
+        "completed-preserved",
+    )
     if retired:
         from millefeuille.domain.clean_retention import committed_chain
 
@@ -2160,8 +2261,9 @@ def _final_tail_authenticated_files(checkpoint, original):
     if checkpoint.get("prior_execution"):
         from millefeuille.domain.deferred_final import r36_classified_history
 
-        history = r36_classified_history(Path(checkpoint["run_dir"]), current=True,
-            boundary=True)
+        history = r36_classified_history(
+            Path(checkpoint["run_dir"]), current=True, boundary=True
+        )
         n.require(checkpoint["prior_execution"] == history["execution"])
         for path, record in history["files"].items():
             n.require(path not in files or files[path] == record)

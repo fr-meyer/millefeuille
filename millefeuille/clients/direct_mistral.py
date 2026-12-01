@@ -167,15 +167,21 @@ def _extract_single(
     source = Path(pdf_path)
     if _prepared is None:
         from millefeuille.domain.pdf_chunks import read_original, PDFChunkError
+
         try:
             data = read_original(source, max_input_bytes)
             count = _page_count(data)
         except (_InvalidDocumentError, PDFChunkError):
-            raise DirectOCRError("Invalid, encrypted or over-limit original PDF") from None
+            raise DirectOCRError(
+                "Invalid, encrypted or over-limit original PDF"
+            ) from None
     else:
         data, count = _prepared
-        if (not data.startswith(b"%PDF-") or len(data) > max_input_bytes
-                or not 1 <= count <= max_pages):
+        if (
+            not data.startswith(b"%PDF-")
+            or len(data) > max_input_bytes
+            or not 1 <= count <= max_pages
+        ):
             raise DirectOCRError("Invalid planned OCR chunk")
     if not 1 <= count <= max_pages:
         raise document_failure(output_dir, data, "pdf-page-limit-or-empty") from None
@@ -234,7 +240,8 @@ def _extract_single(
                     raise DirectOCRError("OCR response exceeds private evidence bound")
                 captured.extend(part)
             raw = bytes(captured)
-            response._content = raw  # Keep HTTPX SDK JSON decoding available after bounded stream consumption.
+            # Keep HTTPX SDK JSON decoding available after bounded stream consumption.
+            response._content = raw
             _write(run / "provider-response.json", raw)
 
     from millefeuille.utils.progress import native_progress
@@ -315,8 +322,12 @@ def _extract_single(
             # Never persist exception messages/response bodies: they may contain
             # credential-bearing URLs or private document content.
             _json(run / "failure.json", failure)
-            native_progress("provider", "failed", stage="ocr-request" if stage == "ocr" else "ocr-upload",
-                            exception_class=type(exc).__name__)
+            native_progress(
+                "provider",
+                "failed",
+                stage="ocr-request" if stage == "ocr" else "ocr-upload",
+                exception_class=type(exc).__name__,
+            )
         finally:
             if file_id is not None:
                 native_progress("provider", "started", stage="ocr-cleanup")
@@ -337,8 +348,15 @@ def _extract_single(
                     "automatic_retry": False,
                 },
             )
-            native_progress("provider", "not-started" if file_id is None
-                            else "returned" if cleanup_ok else "held", stage="ocr-cleanup")
+            native_progress(
+                "provider",
+                "not-started"
+                if file_id is None
+                else "returned"
+                if cleanup_ok
+                else "held",
+                stage="ocr-cleanup",
+            )
     if (
         failed
         and document_code is not None
@@ -417,24 +435,43 @@ def _extract_single(
     }
 
 
-def extract_pdf(pdf_path, output_dir, *, api_key=None, model="mistral-ocr-latest",
-                timeout_seconds=180.0, max_pages=250,
-                max_input_bytes=128_000_000, admission=None, resume_chunks=False,
-                max_ocr_requests=64):
+def extract_pdf(
+    pdf_path,
+    output_dir,
+    *,
+    api_key=None,
+    model="mistral-ocr-latest",
+    timeout_seconds=180.0,
+    max_pages=250,
+    max_input_bytes=128_000_000,
+    admission=None,
+    resume_chunks=False,
+    max_ocr_requests=64,
+):
     """One paper, bounded original, one or more fully admitted OCR requests.
 
     Explicit resume only reuses fully verified and cleaned-up chunk responses.
     It never retries an unknown upload, OCR, cleanup or incomplete checkpoint.
     """
     from millefeuille.domain.pdf_chunks import (
-        PDFChunkError, ORIGINAL_MAX_BYTES, plan_pdf, read_original, extract_chunked,
+        PDFChunkError,
+        ORIGINAL_MAX_BYTES,
+        plan_pdf,
+        read_original,
+        extract_chunked,
     )
-    if (model != "mistral-ocr-latest" or type(max_input_bytes) is not int
-            or not 1 <= max_input_bytes <= ORIGINAL_MAX_BYTES
-            or type(timeout_seconds) not in (int, float)
-            or not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 3600):
+
+    if (
+        model != "mistral-ocr-latest"
+        or type(max_input_bytes) is not int
+        or not 1 <= max_input_bytes <= ORIGINAL_MAX_BYTES
+        or type(timeout_seconds) not in (int, float)
+        or not math.isfinite(timeout_seconds)
+        or not 0 < timeout_seconds <= 3600
+    ):
         raise DirectOCRError("Invalid bounded native OCR settings")
     from millefeuille.domain.postrun_reuse import forbid_new_provider
+
     forbid_new_provider()
     try:
         data = read_original(pdf_path, max_input_bytes)
@@ -445,11 +482,28 @@ def extract_pdf(pdf_path, output_dir, *, api_key=None, model="mistral-ocr-latest
         raise DirectOCRError(str(exc)) from None
     if len(chunks) == 1 and chunks[0][0]["sha256"] == plan["source_sha256"]:
         if resume_chunks:
-            raise DirectOCRError("single-request journals require existing operator reconciliation")
-        return _extract_single(pdf_path, output_dir, api_key=api_key, model=model,
-                               timeout_seconds=timeout_seconds, max_pages=max_pages,
-                               max_input_bytes=50_000_000, admission=admission,
-                               _prepared=(chunks[0][1], plan["input_page_count"]))
-    return extract_chunked(pdf_path, output_dir, data, plan, chunks, api_key=api_key,
-                           timeout_seconds=timeout_seconds, admission=admission,
-                           resume=resume_chunks)
+            raise DirectOCRError(
+                "single-request journals require existing operator reconciliation"
+            )
+        return _extract_single(
+            pdf_path,
+            output_dir,
+            api_key=api_key,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_pages=max_pages,
+            max_input_bytes=50_000_000,
+            admission=admission,
+            _prepared=(chunks[0][1], plan["input_page_count"]),
+        )
+    return extract_chunked(
+        pdf_path,
+        output_dir,
+        data,
+        plan,
+        chunks,
+        api_key=api_key,
+        timeout_seconds=timeout_seconds,
+        admission=admission,
+        resume=resume_chunks,
+    )

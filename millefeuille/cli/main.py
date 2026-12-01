@@ -1,4 +1,5 @@
 from millefeuille.credentials import CredentialError, credential_source
+
 """Packaged CLI entry point for Millefeuille.
 
 This module mirrors the repo-root main.py but is designed for installed-package
@@ -12,7 +13,10 @@ invocation via ``millefeuille`` (console_scripts) or
 3. Path-consuming modes (download, save-to-disk) reject the packaged
    placeholder defaults and require an explicit override.
 """
-from millefeuille.credentials import CredentialError, credential_source, credential_value, native_batch_credential_scope
+from millefeuille.credentials import (
+    credential_value,
+    native_batch_credential_scope,
+)
 from contextlib import ExitStack
 
 from collections.abc import Mapping
@@ -708,8 +712,18 @@ def build_app_config(cfg: DictConfig) -> AppConfig:
                 )
 
     library_id = os.getenv("ZOTERO_LIBRARY_ID") or PACKAGED_PLACEHOLDER_LIBRARY_ID
-    read_key_env = (os.getenv("ZOTERO_READ_KEY") or PACKAGED_PLACEHOLDER_READ_KEY) if credential_source() == "legacy-env" else credential_value("ZOTERO_READ_KEY", stage="discovery")
-    write_key_env = os.getenv("ZOTERO_WRITE_KEY") if credential_source() == "legacy-env" else None if credential_source() == "legacy-env" else None
+    read_key_env = (
+        (os.getenv("ZOTERO_READ_KEY") or PACKAGED_PLACEHOLDER_READ_KEY)
+        if credential_source() == "legacy-env"
+        else credential_value("ZOTERO_READ_KEY", stage="discovery")
+    )
+    write_key_env = (
+        os.getenv("ZOTERO_WRITE_KEY")
+        if credential_source() == "legacy-env"
+        else None
+        if credential_source() == "legacy-env"
+        else None
+    )
     if OmegaConf.is_missing(cfg, "credentials"):
         redact_logs = True
     else:
@@ -1195,9 +1209,6 @@ def main(cfg: DictConfig) -> None:
                     app_cfg, logger, zotero_client, ocr_client, tree_processor
                 )
 
-    except CredentialError as e:
-        logger.error(e.code)
-        exit_code = 2
     except CredentialError as e:
         logger.error(e.code)
         exit_code = 2

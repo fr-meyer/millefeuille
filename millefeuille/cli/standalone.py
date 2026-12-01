@@ -1,7 +1,11 @@
 """Explicit standalone, one-paper processing. No Zotero mutation surface."""
 
 from __future__ import annotations
-from millefeuille.credentials import CredentialError, command_credential_scope, credential_value
+from millefeuille.credentials import (
+    CredentialError,
+    command_credential_scope,
+    credential_value,
+)
 
 import argparse
 import asyncio
@@ -297,25 +301,37 @@ def _artifact(value, name, root):
 
 def _operate(args):
     from millefeuille.domain.deferred_execution import retention_preflight
+
     if args.live:
         retention_preflight(args.keep_pdf)
     from millefeuille.domain.paper_intake import extract_and_analyze
 
     if getattr(args, "status", False):
         from millefeuille.domain.paper_intake import retained_papers
+
         if not args.item_key or not os.environ.get("ZOTERO_LIBRARY_ID", "").isdigit():
-            raise ProcessError("Local status requires --item-key and numeric ZOTERO_LIBRARY_ID")
+            raise ProcessError(
+                "Local status requires --item-key and numeric ZOTERO_LIBRARY_ID"
+            )
         paths = retained_papers(args)
-        return {"item_key": args.item_key, "status": "retained-do-not-replay" if paths else "not-started",
-                "paper_paths": [str(path) for path in paths], "provider_calls": 0,
-                "files_written": 0}
+        return {
+            "item_key": args.item_key,
+            "status": "retained-do-not-replay" if paths else "not-started",
+            "paper_paths": [str(path) for path in paths],
+            "provider_calls": 0,
+            "files_written": 0,
+        }
     from millefeuille.domain import native_sdk_bridge as bridge
 
     if not args.legacy_analysis_only:
         os.environ.setdefault(bridge.ENV, bridge.PROFILE)
         if not bridge.selected():
-            raise ProcessError("Ordinary scientific processing uses the native OpenClaw SDK")
-    if args.writeback and (not args.live or args.legacy_analysis_only or args.defer_final):
+            raise ProcessError(
+                "Ordinary scientific processing uses the native OpenClaw SDK"
+            )
+    if args.writeback and (
+        not args.live or args.legacy_analysis_only or args.defer_final
+    ):
         raise ProcessError("--writeback requires live clean scientific processing")
     if args.max_revision_rounds < 0:
         raise ProcessError("Revision rounds must be nonnegative")
@@ -328,8 +344,14 @@ def _operate(args):
         return result
     result = finish_scientific_publication(args, result)
     from millefeuille.domain.clean_retention import finish
-    return finish(result["run_dir"], result, keep_pdf=args.keep_pdf,
-                  publication=True, max_revision_rounds=args.max_revision_rounds)
+
+    return finish(
+        result["run_dir"],
+        result,
+        keep_pdf=args.keep_pdf,
+        publication=True,
+        max_revision_rounds=args.max_revision_rounds,
+    )
 
 
 def writeback_preflight(args):
@@ -500,9 +522,12 @@ def finalize_completed_run(
 def run_process_cli(argv):
     parser = argparse.ArgumentParser(
         prog="millefeuille process",
-        description="Discover explicitly tagged papers read-only; "
-        "--live explicitly approves local PDF, "
-        "OCR and analysis; --writeback additionally requests independently reviewed note/tag publication.",
+        description=(
+            "Discover explicitly tagged papers read-only; --live explic"
+            "itly approves local PDF, OCR and analysis; --writeback add"
+            "itionally requests independently reviewed note/tag publica"
+            "tion."
+        ),
     )
     from millefeuille.cli.batch_process import (
         add_batch_options,
@@ -510,25 +535,49 @@ def run_process_cli(argv):
         normalize_process_options,
     )
 
-    parser.add_argument("--credential-config", type=Path, default=None,
-                        help="Protected native metadata-rest auth config; live process acquires and pins before startup")
-    parser.add_argument("--tag", default=None,
-                        help="Exact input tag; required explicitly for bulk selection")
     parser.add_argument(
-        "--max-items", type=bounded_int(1, 1000), default=None,
+        "--credential-config",
+        type=Path,
+        default=None,
+        help=(
+            "Protected native metadata-rest auth config; live process a"
+            "cquires and pins before startup"
+        ),
+    )
+    parser.add_argument(
+        "--tag",
+        default=None,
+        help="Exact input tag; required explicitly for bulk selection",
+    )
+    parser.add_argument(
+        "--max-items",
+        type=bounded_int(1, 1000),
+        default=None,
         help="Finite selected total (default 1, or explicit batch size)",
     )
     add_batch_options(parser)
     parser.add_argument("--output-dir", required=True)
-    parser.add_argument("--status", action="store_true", help="Local retained-data status only; no credentials or network")
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Local retained-data status only; no credentials or network",
+    )
     parser.add_argument("--live", action="store_true")
-    parser.add_argument("--writeback", action="store_true",
-                        help="Publish only after independent scientific review and fresh readback")
+    parser.add_argument(
+        "--writeback",
+        action="store_true",
+        help="Publish only after independent scientific review and fresh readback",
+    )
     parser.add_argument("--max-revision-rounds", type=bounded_int(0, 1), default=1)
-    parser.add_argument('--pdf-readmission-plan', type=Path)
-    parser.add_argument('--pdf-readmission-plan-sha256')
-    parser.add_argument("--historical-taxonomy", type=Path, action="append", default=[],
-                        help="Existing historical taxonomy input for semantic tag reconciliation")
+    parser.add_argument("--pdf-readmission-plan", type=Path)
+    parser.add_argument("--pdf-readmission-plan-sha256")
+    parser.add_argument(
+        "--historical-taxonomy",
+        type=Path,
+        action="append",
+        default=[],
+        help="Existing historical taxonomy input for semantic tag reconciliation",
+    )
     parser.add_argument(
         "--keep-pdf",
         action="store_true",
@@ -552,22 +601,39 @@ def run_process_cli(argv):
     parser.add_argument("--shared-stop", type=Path)
     parser.add_argument("--library-type", choices=("user", "group"), default="user")
     parser.add_argument("--item-key", help="Pin the exact tagged parent item")
-    parser.add_argument("--max-ocr-requests", type=bounded_int(1, 64), default=64,
-                        help="Per-paper OCR request ceiling; each actual chunk is separately admitted")
-    parser.add_argument("--resume-ocr-chunks", action="store_true",
-                        help="Resume exact settled chunk checkpoints before science; unknown effects are refused")
-    parser.add_argument("--attachment-key", help="Require the exact discovered PDF attachment")
+    parser.add_argument(
+        "--max-ocr-requests",
+        type=bounded_int(1, 64),
+        default=64,
+        help="Per-paper OCR request ceiling; each actual chunk is separately admitted",
+    )
+    parser.add_argument(
+        "--resume-ocr-chunks",
+        action="store_true",
+        help=(
+            "Resume exact settled chunk checkpoints before science; unk"
+            "nown effects are refused"
+        ),
+    )
+    parser.add_argument(
+        "--attachment-key", help="Require the exact discovered PDF attachment"
+    )
     parser.add_argument("--expected-item-version", type=bounded_int(1, 2**63 - 1))
     parser.add_argument(
-        "--expected-attachment-version", type=bounded_int(1, 2**63 - 1),
+        "--expected-attachment-version",
+        type=bounded_int(1, 2**63 - 1),
     )
     parser.add_argument("--expected-pdf-size", type=bounded_int(1, PDF_CAP))
-    parser.add_argument("--expected-pdf-md5", help="Bind the accepted PDF MD5 to fresh Zotero metadata")
+    parser.add_argument(
+        "--expected-pdf-md5", help="Bind the accepted PDF MD5 to fresh Zotero metadata"
+    )
     args = parser.parse_args(argv)
     normalize_process_options(parser, args)
     if args.memory_project_comment is not None and not args.legacy_analysis_only:
         parser.error("--memory-project-comment requires --legacy-analysis-only")
-    if args.resume_ocr_chunks and (args.bulk_process or not args.live or not args.item_key or args.max_items != 1):
+    if args.resume_ocr_chunks and (
+        args.bulk_process or not args.live or not args.item_key or args.max_items != 1
+    ):
         parser.error("--resume-ocr-chunks requires live exact single-paper processing")
     if args.bulk_process and args.max_ocr_requests != 64:
         parser.error("Custom OCR request ceilings require exact single-paper mode")
@@ -576,7 +642,7 @@ def run_process_cli(argv):
 
         return run_batch_process(args)
     try:
-        with command_credential_scope(args, 'process'):
+        with command_credential_scope(args, "process"):
             # httpx INFO logs include signed redirect URLs, never enable these here.
             old_level = logging.getLogger("httpx").level
             logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -590,11 +656,16 @@ def run_process_cli(argv):
                 print(f"millefeuille process: {exc}", file=sys.stderr)
                 return 2
             except Exception as exc:
-                # Provider/network exceptions may contain credentials, text or signed URLs.
+                # Provider/network exceptions may contain credentials, text or signed
+                # URLs.
                 print(
-                    f"millefeuille process: {type(exc).__name__}; stopped without retry. "
-                    "Check configuration and retained local journal/evidence. "
-                    "A started stage without completion has an uncertain outcome.",
+                    (
+                        "millefeuille process: "
+                        f"{type(exc).__name__}"
+                        "; stopped without retry. Check configuration and retained "
+                        "local journal/evidence. A started stage without completion"
+                        " has an uncertain outcome."
+                    ),
                     file=sys.stderr,
                 )
                 return 2
@@ -603,8 +674,13 @@ def run_process_cli(argv):
     except CredentialError as exc:
         from millefeuille.credential_provisioning import public_failure
 
-        print(json.dumps(public_failure(exc) or {"credential_error_code": "CREDENTIAL_AUTH_UNAVAILABLE"}),
-              file=__import__("sys").stderr)
+        print(
+            json.dumps(
+                public_failure(exc)
+                or {"credential_error_code": "CREDENTIAL_AUTH_UNAVAILABLE"}
+            ),
+            file=__import__("sys").stderr,
+        )
         return 2
 
 

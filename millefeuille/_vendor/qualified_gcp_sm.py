@@ -4,6 +4,7 @@
 Speaks the OpenClaw exec SecretRef protocol on stdin/stdout, or materializes
 owner-only files for host consumers. Never prints secret values.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -36,12 +37,17 @@ ID_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._
 OWNER_UID = 1000
 OWNER_GID = 1003
 # Exact named profiles, no UID/GID wildcard. Root is never re-owned on adoption.
-OWNERSHIP_PROFILES = {"host-1003": (1000, 1003, 1003),
-                      "container-local": (1000, 1003, 1000)}
+OWNERSHIP_PROFILES = {
+    "host-1003": (1000, 1003, 1003),
+    "container-local": (1000, 1003, 1000),
+}
+
+
 def ownership_profile(name):
     if name not in OWNERSHIP_PROFILES:
         raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
     return OWNERSHIP_PROFILES[name]
+
 
 MAX_SECRET_BYTES = 4096
 METADATA_MAX_BYTES = 65536
@@ -52,6 +58,7 @@ PROJECT_NUMBERS = {"openclaw-family-gateway": "1046324571444"}
 
 class SecretValue:
     """Internal structured result. Never disclose payload through repr/str."""
+
     __slots__ = ("value", "version_name", "checked_at")
 
     def __init__(self, value, version_name, checked_at):
@@ -68,12 +75,20 @@ class SecretValue:
 def validate_spec(spec):
     if not isinstance(spec, dict) or set(spec) - ALLOWED_SPEC_FIELDS:
         raise ValueError("CREDENTIAL_INVALID")
-    project, secret, version = spec.get("project"), spec.get("gcp_secret"), spec.get("version", "latest")
-    if not isinstance(project, str) or not re.fullmatch(r"(?:[1-9][0-9]{0,29}|[a-z][a-z0-9-]{4,61}[a-z0-9])", project):
+    project, secret, version = (
+        spec.get("project"),
+        spec.get("gcp_secret"),
+        spec.get("version", "latest"),
+    )
+    if not isinstance(project, str) or not re.fullmatch(
+        r"(?:[1-9][0-9]{0,29}|[a-z][a-z0-9-]{4,61}[a-z0-9])", project
+    ):
         raise ValueError("CREDENTIAL_INVALID")
     if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", secret):
         raise ValueError("CREDENTIAL_INVALID")
-    if not isinstance(version, str) or not re.fullmatch(r"(?:latest|[1-9][0-9]*)", version):
+    if not isinstance(version, str) or not re.fullmatch(
+        r"(?:latest|[1-9][0-9]*)", version
+    ):
         raise ValueError("CREDENTIAL_INVALID")
 
 
@@ -84,18 +99,20 @@ def validated_value(value):
     if len(raw) > MAX_SECRET_BYTES:
         raise ValueError("CREDENTIAL_INVALID")
     value = value.rstrip("\r\n")
-    if not value or any(c.isspace() or unicodedata.category(c).startswith("C") for c in value):
+    if not value or any(
+        c.isspace() or unicodedata.category(c).startswith("C") for c in value
+    ):
         raise ValueError("CREDENTIAL_INVALID")
     return value
 
 
 def crc32c(raw):
-    crc = 0xffffffff
+    crc = 0xFFFFFFFF
     for byte in raw:
         crc ^= byte
         for _ in range(8):
-            crc = (crc >> 1) ^ (0x82f63b78 if crc & 1 else 0)
-    return crc ^ 0xffffffff
+            crc = (crc >> 1) ^ (0x82F63B78 if crc & 1 else 0)
+    return crc ^ 0xFFFFFFFF
 
 
 def validated_resource(spec, name):
@@ -104,10 +121,12 @@ def validated_resource(spec, name):
     if not project.isdigit() or not isinstance(name, str):
         raise ValueError("CREDENTIAL_INVALID")
     prefix = f"projects/{project}/secrets/{spec['gcp_secret']}/versions/"
-    if not name.startswith(prefix) or not re.fullmatch(r"[1-9][0-9]*", name[len(prefix):]):
+    if not name.startswith(prefix) or not re.fullmatch(
+        r"[1-9][0-9]*", name[len(prefix) :]
+    ):
         raise ValueError("CREDENTIAL_INVALID")
     requested = spec.get("version", "latest")
-    if requested != "latest" and name[len(prefix):] != requested:
+    if requested != "latest" and name[len(prefix) :] != requested:
         raise ValueError("CREDENTIAL_INVALID")
     return name
 
@@ -135,7 +154,10 @@ def fail(message: str, code: int = 3) -> int:
 def validate_id(secret_id: str) -> str | None:
     if not secret_id or len(secret_id) > 256:
         return "invalid id"
-    if secret_id[0] not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789":
+    if (
+        secret_id[0]
+        not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    ):
         return "invalid id"
     if any(ch not in ID_CHARS for ch in secret_id):
         return "invalid id"
@@ -212,6 +234,7 @@ def _read_json_url(request: urllib.request.Request, timeout: float) -> dict:
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *_args, **_kwargs):
             raise ValueError("CREDENTIAL_RUNTIME_UNAVAILABLE")
+
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     with opener.open(request, timeout=timeout) as response:
         raw = response.read(MAX_HTTP_BYTES + 1)
@@ -226,8 +249,17 @@ def _read_json_url(request: urllib.request.Request, timeout: float) -> dict:
 class MetadataRestReader:
     """Read Secret Manager through VM identity and short-lived SA impersonation."""
 
-    def __init__(self, impersonate_sa: str, timeout: float, *, read_json_url=None, clock=time.time):
-        if not isinstance(impersonate_sa, str) or not re.fullmatch(r"[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+", impersonate_sa):
+    def __init__(
+        self,
+        impersonate_sa: str,
+        timeout: float,
+        *,
+        read_json_url=None,
+        clock=time.time,
+    ):
+        if not isinstance(impersonate_sa, str) or not re.fullmatch(
+            r"[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+", impersonate_sa
+        ):
             raise ValueError("CREDENTIAL_INVALID")
         if not 0 < timeout <= 30:
             raise ValueError("CREDENTIAL_INVALID")
@@ -304,12 +336,23 @@ class MetadataRestReader:
         if not isinstance(payload, dict):
             raise ValueError("CREDENTIAL_INVALID")
         encoded, checksum = payload.get("data"), payload.get("dataCrc32c")
-        if not isinstance(encoded, str) or len(encoded) > 4 * ((MAX_SECRET_BYTES + 2) // 3):
+        if not isinstance(encoded, str) or len(encoded) > 4 * (
+            (MAX_SECRET_BYTES + 2) // 3
+        ):
             raise ValueError("CREDENTIAL_INVALID")
-        if isinstance(checksum, bool) or not isinstance(checksum, (str, int)) or not re.fullmatch(r"(?:0|[1-9][0-9]*)", str(checksum)):
+        if (
+            isinstance(checksum, bool)
+            or not isinstance(checksum, (str, int))
+            or not re.fullmatch(r"(?:0|[1-9][0-9]*)", str(checksum))
+        ):
             raise ValueError("CREDENTIAL_INVALID")
         raw = base64.b64decode(encoded, validate=True)
-        if base64.b64encode(raw).decode("ascii") != encoded or len(raw) > MAX_SECRET_BYTES or not 0 <= int(checksum) <= 0xffffffff or crc32c(raw) != int(checksum):
+        if (
+            base64.b64encode(raw).decode("ascii") != encoded
+            or len(raw) > MAX_SECRET_BYTES
+            or not 0 <= int(checksum) <= 0xFFFFFFFF
+            or crc32c(raw) != int(checksum)
+        ):
             raise ValueError("CREDENTIAL_INVALID")
         value = validated_value(raw.decode("utf-8", errors="strict"))
         return SecretValue(value, version_name, self.clock())
@@ -347,7 +390,9 @@ def handle_protocol(allowlist: dict, read_secret: Callable[[dict], str]) -> int:
             continue
         try:
             result = read_secret(allowlist[secret_id])
-            values[secret_id] = result.value if isinstance(result, SecretValue) else result
+            values[secret_id] = (
+                result.value if isinstance(result, SecretValue) else result
+            )
         except Exception:
             errors[secret_id] = {"code": "NOT_FOUND"}
     json.dump(protocol_response(values, errors), sys.stdout, separators=(",", ":"))
@@ -357,12 +402,18 @@ def handle_protocol(allowlist: dict, read_secret: Callable[[dict], str]) -> int:
 
 def _open_directory_tree(path):
     text = os.fspath(path)
-    if not isinstance(text, str) or not Path(text).is_absolute() or any(part in (".", "..") for part in text.split("/")):
+    if (
+        not isinstance(text, str)
+        or not Path(text).is_absolute()
+        or any(part in (".", "..") for part in text.split("/"))
+    ):
         raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
     fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for part in Path(text).parts[1:]:
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            child = os.open(
+                part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd
+            )
             os.close(fd)
             fd = child
         result, fd = fd, None
@@ -372,9 +423,17 @@ def _open_directory_tree(path):
             os.close(fd)
 
 
-def _safe_stat(st, *, directory=False, mode=0o400, owner_uid=OWNER_UID, owner_gid=OWNER_GID):
+def _safe_stat(
+    st, *, directory=False, mode=0o400, owner_uid=OWNER_UID, owner_gid=OWNER_GID
+):
     valid_type = stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)
-    if not valid_type or stat.S_IMODE(st.st_mode) != mode or st.st_uid != owner_uid or st.st_gid != owner_gid or (not directory and st.st_nlink != 1):
+    if (
+        not valid_type
+        or stat.S_IMODE(st.st_mode) != mode
+        or st.st_uid != owner_uid
+        or st.st_gid != owner_gid
+        or (not directory and st.st_nlink != 1)
+    ):
         raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
 
 
@@ -382,8 +441,15 @@ def _same_inode(a, b):
     return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
 
 
-def _write_file(directory_fd, name, raw, *, owner_uid, owner_gid, mode=0o400, retain_fd=False):
-    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
+def _write_file(
+    directory_fd, name, raw, *, owner_uid, owner_gid, mode=0o400, retain_fd=False
+):
+    fd = os.open(
+        name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        0o600,
+        dir_fd=directory_fd,
+    )
     try:
         os.fchown(fd, owner_uid, owner_gid)
         os.fchmod(fd, mode)
@@ -394,7 +460,9 @@ def _write_file(directory_fd, name, raw, *, owner_uid, owner_gid, mode=0o400, re
         return (os.fstat(fd), os.dup(fd)) if retain_fd else os.fstat(fd)
     except Exception:
         try:
-            if _same_inode(os.fstat(fd), os.stat(name, dir_fd=directory_fd, follow_symlinks=False)):
+            if _same_inode(
+                os.fstat(fd), os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            ):
                 os.unlink(name, dir_fd=directory_fd)
         except OSError:
             pass
@@ -404,41 +472,85 @@ def _write_file(directory_fd, name, raw, *, owner_uid, owner_gid, mode=0o400, re
 
 
 def _identity(st):
-    return dict(dev=st.st_dev, ino=st.st_ino, uid=st.st_uid, gid=st.st_gid,
-                mode=stat.S_IMODE(st.st_mode), ctime_ns=st.st_ctime_ns)
+    return dict(
+        dev=st.st_dev,
+        ino=st.st_ino,
+        uid=st.st_uid,
+        gid=st.st_gid,
+        mode=stat.S_IMODE(st.st_mode),
+        ctime_ns=st.st_ctime_ns,
+    )
 
 
 def _manifest_digest(allowlist):
     # Only public allowlist names/resource/version metadata, never payload bytes.
-    return hashlib.sha256(json.dumps(allowlist, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(allowlist, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def validate_legacy_transition(document, allowlist, runtime_root, profile, now):
-    fields = {"schema", "runtime_root", "ownership_profile", "manifest_sha256", "root",
-              "current", "target", "entries", "expires_at_unix"}
+    fields = {
+        "schema",
+        "runtime_root",
+        "ownership_profile",
+        "manifest_sha256",
+        "root",
+        "current",
+        "target",
+        "entries",
+        "expires_at_unix",
+    }
     if not isinstance(document, dict) or set(document) != fields:
         raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
-    if (document["schema"] != "millefeuille-legacy-transition/v1" or profile != "container-local"
-            or document["ownership_profile"] != profile or document["runtime_root"] != str(runtime_root)
-            or document["manifest_sha256"] != _manifest_digest(allowlist)):
+    if (
+        document["schema"] != "millefeuille-legacy-transition/v1"
+        or profile != "container-local"
+        or document["ownership_profile"] != profile
+        or document["runtime_root"] != str(runtime_root)
+        or document["manifest_sha256"] != _manifest_digest(allowlist)
+    ):
         raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
     expires = document["expires_at_unix"]
-    if isinstance(expires, bool) or not isinstance(expires, (int, float)) or not math.isfinite(expires) or not now < expires <= now + 1800:
+    if (
+        isinstance(expires, bool)
+        or not isinstance(expires, (int, float))
+        or not math.isfinite(expires)
+        or not now < expires <= now + 1800
+    ):
         raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
     identity_fields = {"dev", "ino", "uid", "gid", "mode", "ctime_ns"}
     for name in ("root", "current", "target"):
         item = document[name]
         expected = identity_fields | ({"target"} if name == "current" else set())
-        if not isinstance(item, dict) or set(item) != expected or any(type(item[key]) is not int or item[key] < 0 for key in identity_fields):
+        if (
+            not isinstance(item, dict)
+            or set(item) != expected
+            or any(
+                type(item[key]) is not int or item[key] < 0 for key in identity_fields
+            )
+        ):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
-        if item["uid"] != 1000 or item["gid"] != 1003 or item["mode"] != (0o777 if name == "current" else 0o700):
+        if (
+            item["uid"] != 1000
+            or item["gid"] != 1003
+            or item["mode"] != (0o777 if name == "current" else 0o700)
+        ):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         if item["ino"] == 0 or item["ctime_ns"] == 0:
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
-    if not isinstance(document["current"]["target"], str) or not re.fullmatch(r"\.generation-[a-f0-9]+", document["current"]["target"]):
+    if not isinstance(document["current"]["target"], str) or not re.fullmatch(
+        r"\.generation-[a-f0-9]+", document["current"]["target"]
+    ):
         raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
     entries = document["entries"]
-    if not isinstance(entries, list) or not entries or any(not isinstance(name, str) for name in entries) or entries != sorted(set(entries)) or not set(entries) <= set(allowlist):
+    if (
+        not isinstance(entries, list)
+        or not entries
+        or any(not isinstance(name, str) for name in entries)
+        or entries != sorted(set(entries))
+        or not set(entries) <= set(allowlist)
+    ):
         raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
     return document
 
@@ -449,14 +561,19 @@ def load_legacy_transition(path, owner_uid=1000, owner_gid=1000):
     parsed = None
     try:
         parentfd = _open_directory_tree(path.parent)
-        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parentfd)
+        fd = os.open(
+            path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parentfd
+        )
         before = os.fstat(fd)
         _safe_stat(before, mode=0o600, owner_uid=owner_uid, owner_gid=owner_gid)
         if before.st_size > METADATA_MAX_BYTES:
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         raw = os.read(fd, METADATA_MAX_BYTES + 1)
-        if len(raw) > METADATA_MAX_BYTES or _identity(os.fstat(fd)) != _identity(before):
+        if len(raw) > METADATA_MAX_BYTES or _identity(os.fstat(fd)) != _identity(
+            before
+        ):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
+
         def unique(pairs):
             result = {}
             for key, value in pairs:
@@ -464,6 +581,7 @@ def load_legacy_transition(path, owner_uid=1000, owner_gid=1000):
                     raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
                 result[key] = value
             return result
+
         parsed = json.loads(raw, object_pairs_hook=unique)
     except Exception:
         pass
@@ -481,7 +599,11 @@ def _check_legacy_entries(fd, expected):
     if set(os.listdir(fd)) != set(expected):
         raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
     for name in expected:
-        _safe_stat(os.stat(name, dir_fd=fd, follow_symlinks=False), owner_uid=1000, owner_gid=1003)
+        _safe_stat(
+            os.stat(name, dir_fd=fd, follow_symlinks=False),
+            owner_uid=1000,
+            owner_gid=1003,
+        )
 
 
 def _pin_current(rootfd, uidgid, transition=None):
@@ -495,7 +617,13 @@ def _pin_current(rootfd, uidgid, transition=None):
         return None
     try:
         linkowners = dict(owner_uid=1000, owner_gid=1003) if transition else uidgid
-        if not stat.S_ISLNK(link.st_mode) or stat.S_IMODE(link.st_mode) != 0o777 or link.st_nlink != 1 or link.st_uid != linkowners["owner_uid"] or link.st_gid != linkowners["owner_gid"]:
+        if (
+            not stat.S_ISLNK(link.st_mode)
+            or stat.S_IMODE(link.st_mode) != 0o777
+            or link.st_nlink != 1
+            or link.st_uid != linkowners["owner_uid"]
+            or link.st_gid != linkowners["owner_gid"]
+        ):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         name = os.readlink("current", dir_fd=rootfd)
         if not re.fullmatch(r"\.generation-[a-f0-9]+", name):
@@ -504,8 +632,16 @@ def _pin_current(rootfd, uidgid, transition=None):
         target = os.fstat(fd)
         _safe_stat(target, directory=True, mode=0o700, **linkowners)
         if transition:
-            if (_identity(link) != {key: value for key, value in transition["current"].items() if key != "target"}
-                    or name != transition["current"]["target"] or _identity(target) != transition["target"]):
+            if (
+                _identity(link)
+                != {
+                    key: value
+                    for key, value in transition["current"].items()
+                    if key != "target"
+                }
+                or name != transition["current"]["target"]
+                or _identity(target) != transition["target"]
+            ):
                 raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
             _check_legacy_entries(fd, transition["entries"])
         else:
@@ -514,7 +650,10 @@ def _pin_current(rootfd, uidgid, transition=None):
             _safe_stat(metadata, **uidgid)
             if metadata.st_size > METADATA_MAX_BYTES:
                 raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
-        result, fd = dict(fd=fd, link=_identity(link), target=_identity(target), name=name), None
+        result, fd = (
+            dict(fd=fd, link=_identity(link), target=_identity(target), name=name),
+            None,
+        )
         return result
     finally:
         if fd is not None:
@@ -524,31 +663,53 @@ def _pin_current(rootfd, uidgid, transition=None):
 def _revalidate_current(rootfd, pinned, uidgid, transition=None):
     check = _pin_current(rootfd, uidgid, transition)
     try:
-        if (check is None) != (pinned is None) or (check is not None and
-                (check["link"] != pinned["link"] or check["target"] != pinned["target"] or check["name"] != pinned["name"] or _identity(os.fstat(pinned["fd"])) != pinned["target"])):
+        if (check is None) != (pinned is None) or (
+            check is not None
+            and (
+                check["link"] != pinned["link"]
+                or check["target"] != pinned["target"]
+                or check["name"] != pinned["name"]
+                or _identity(os.fstat(pinned["fd"])) != pinned["target"]
+            )
+        ):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
     finally:
         if check is not None:
             os.close(check["fd"])
 
 
-def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, clock=time.time,
-                transport=None, principal=DEFAULT_IMPERSONATE_SA,
-                owner_uid=OWNER_UID, owner_gid=OWNER_GID, ownership_profile_name="host-1003", legacy_transition=None) -> int:
+def materialize(
+    allowlist: dict,
+    read_secret: Callable,
+    runtime_root: Path,
+    *,
+    clock=time.time,
+    transport=None,
+    principal=DEFAULT_IMPERSONATE_SA,
+    owner_uid=OWNER_UID,
+    owner_gid=OWNER_GID,
+    ownership_profile_name="host-1003",
+    legacy_transition=None,
+) -> int:
     """Publish one descriptor-pinned generation. Hooks are for offline tests only.
 
     A structured injected reader is trusted by the caller as an internal transport
     dependency. Plain string readers (including historical gcloud) can never
     produce metadata-rest provenance. No prior generation is deleted.
     """
-    if legacy_transition is not None and (transport != "metadata-rest" or principal != "openclaw-secret-resolver@openclaw-family-gateway.iam.gserviceaccount.com"):
+    if legacy_transition is not None and (
+        transport != "metadata-rest"
+        or principal
+        != "openclaw-secret-resolver@openclaw-family-gateway.iam.gserviceaccount.com"
+    ):
         return fail("CREDENTIAL_GENERATION_UNSAFE")
     rootfd = lockfd = genfd = None
     pinned_current = None
     preflight_complete = False
     owned = {}  # root basename -> exact own inode; never remove someone else's path
     gen_owned = {}
-    generation_file_fds = []  # hold original inodes against unlink/reuse until cleanup ends
+    # hold original inodes against unlink/reuse until cleanup ends
+    generation_file_fds = []
     published = False
     locked = False
     generation = ".generation-" + os.urandom(16).hex()
@@ -562,27 +723,45 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
     uidgid = dict(owner_uid=owner_uid, owner_gid=generation_gid)
     rootowners = dict(owner_uid=owner_uid, owner_gid=root_gid)
     bound_reader = getattr(read_secret, "__self__", None)
-    if isinstance(bound_reader, MetadataRestReader) and getattr(read_secret, "__func__", None) is MetadataRestReader.read:
+    if (
+        isinstance(bound_reader, MetadataRestReader)
+        and getattr(read_secret, "__func__", None) is MetadataRestReader.read
+    ):
         read_secret = bound_reader.read_value
         if transport is None:
             transport = "metadata-rest"
         principal = bound_reader.impersonate_sa
-    if legacy_transition is not None and principal != "openclaw-secret-resolver@openclaw-family-gateway.iam.gserviceaccount.com":
+    if (
+        legacy_transition is not None
+        and principal
+        != "openclaw-secret-resolver@openclaw-family-gateway.iam.gserviceaccount.com"
+    ):
         return fail("CREDENTIAL_GENERATION_UNSAFE")
 
     def own_unlink(fd, name, expected):
         try:
             st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            if _same_inode(st, expected) and st.st_ctime_ns == expected.st_ctime_ns and st.st_mtime_ns == expected.st_mtime_ns:
+            if (
+                _same_inode(st, expected)
+                and st.st_ctime_ns == expected.st_ctime_ns
+                and st.st_mtime_ns == expected.st_mtime_ns
+            ):
                 os.unlink(name, dir_fd=fd)
         except OSError:
             pass
 
     def status(state, code=None, name=None):
-        document = dict(schema="millefeuille-credential-refresh/v1", status=state,
-                        generation=name, checked_at_unix=clock(), error_code=code)
+        document = dict(
+            schema="millefeuille-credential-refresh/v1",
+            status=state,
+            generation=name,
+            checked_at_unix=clock(),
+            error_code=code,
+        )
         temp = ".refresh-" + os.urandom(16).hex()
-        st = _write_file(rootfd, temp, json.dumps(document, separators=(",", ":")).encode(), **uidgid)
+        st = _write_file(
+            rootfd, temp, json.dumps(document, separators=(",", ":")).encode(), **uidgid
+        )
         owned[temp] = st
         try:
             prior = os.stat(REFRESH_STATUS, dir_fd=rootfd, follow_symlinks=False)
@@ -595,11 +774,19 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
 
     try:
         for name, spec in allowlist.items():
-            if validate_id(name) or "/" in name or "#" in name or ":" in name or name.startswith("."):
+            if (
+                validate_id(name)
+                or "/" in name
+                or "#" in name
+                or ":" in name
+                or name.startswith(".")
+            ):
                 raise ValueError("CREDENTIAL_INVALID")
             validate_spec(spec)
         root_text = os.fspath(runtime_root)
-        if not Path(root_text).is_absolute() or any(part in (".", "..") for part in root_text.split("/")):
+        if not Path(root_text).is_absolute() or any(
+            part in (".", "..") for part in root_text.split("/")
+        ):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         runtime_root = Path(root_text)
         parentfd = _open_directory_tree(runtime_root.parent)
@@ -607,21 +794,48 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
             if ownership_profile_name == "host-1003":
                 try:
                     os.mkdir(runtime_root.name, 0o700, dir_fd=parentfd)
-                    os.chown(runtime_root.name, owner_uid, root_gid, dir_fd=parentfd, follow_symlinks=False)
+                    os.chown(
+                        runtime_root.name,
+                        owner_uid,
+                        root_gid,
+                        dir_fd=parentfd,
+                        follow_symlinks=False,
+                    )
                 except FileExistsError:
                     pass
             # container-local adopts an existing exact root, never chgrp/create it.
-            rootfd = os.open(runtime_root.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parentfd)
+            rootfd = os.open(
+                runtime_root.name,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=parentfd,
+            )
         finally:
             os.close(parentfd)
         _safe_stat(os.fstat(rootfd), directory=True, mode=0o700, **rootowners)
         if legacy_transition is not None:
-            legacy_transition = validate_legacy_transition(legacy_transition, allowlist, runtime_root, ownership_profile_name, clock())
-            if transport != "metadata-rest" or principal != "openclaw-secret-resolver@openclaw-family-gateway.iam.gserviceaccount.com" or _identity(os.fstat(rootfd)) != legacy_transition["root"]:
+            legacy_transition = validate_legacy_transition(
+                legacy_transition,
+                allowlist,
+                runtime_root,
+                ownership_profile_name,
+                clock(),
+            )
+            if (
+                transport != "metadata-rest"
+                or principal
+                != (
+                    'openclaw-secret-resolver@openclaw-family-gateway.iam.gserv'
+                    'iceaccount.com'
+                )
+                or _identity(os.fstat(rootfd)) != legacy_transition["root"]
+            ):
                 raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         # All foreign/legacy metadata is refused before the first runtime write
         # and, critically, before invoking the first credential reader.
-        for existing, expected_mode in ((".materialize.lock", 0o600), (REFRESH_STATUS, 0o400)):
+        for existing, expected_mode in (
+            (".materialize.lock", 0o600),
+            (REFRESH_STATUS, 0o400),
+        ):
             try:
                 observed = os.stat(existing, dir_fd=rootfd, follow_symlinks=False)
             except FileNotFoundError:
@@ -631,18 +845,30 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
                 raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         pinned_current = _pin_current(rootfd, uidgid, legacy_transition)
         try:
-            lockfd = os.open(".materialize.lock", os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=rootfd)
+            lockfd = os.open(
+                ".materialize.lock",
+                os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=rootfd,
+            )
             os.fchown(lockfd, owner_uid, owner_gid)
             os.fchmod(lockfd, 0o600)
         except FileExistsError:
-            lockfd = os.open(".materialize.lock", os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=rootfd)
+            lockfd = os.open(
+                ".materialize.lock",
+                os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
+                dir_fd=rootfd,
+            )
         _safe_stat(os.fstat(lockfd), mode=0o600, **uidgid)
         try:
             fcntl.flock(lockfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return fail("CREDENTIAL_RUNTIME_UNAVAILABLE")
         locked = True
-        if not _same_inode(os.fstat(lockfd), os.stat(".materialize.lock", dir_fd=rootfd, follow_symlinks=False)):
+        if not _same_inode(
+            os.fstat(lockfd),
+            os.stat(".materialize.lock", dir_fd=rootfd, follow_symlinks=False),
+        ):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         _revalidate_current(rootfd, pinned_current, uidgid, legacy_transition)
         preflight_complete = True
@@ -650,7 +876,9 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
         status("failed", "CREDENTIAL_REFRESH_FAILED")
         os.mkdir(generation, 0o700, dir_fd=rootfd)
         owned[generation] = os.stat(generation, dir_fd=rootfd, follow_symlinks=False)
-        genfd = os.open(generation, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=rootfd)
+        genfd = os.open(
+            generation, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=rootfd
+        )
         if not _same_inode(os.fstat(genfd), owned[generation]):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         os.fchown(genfd, owner_uid, owner_gid)
@@ -663,7 +891,12 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
             if isinstance(result, SecretValue):
                 version = validated_resource(spec, result.version_name)
                 now = clock()
-                if isinstance(result.checked_at, bool) or not isinstance(result.checked_at, (int, float)) or not math.isfinite(result.checked_at) or not -30 <= now - result.checked_at <= 300:
+                if (
+                    isinstance(result.checked_at, bool)
+                    or not isinstance(result.checked_at, (int, float))
+                    or not math.isfinite(result.checked_at)
+                    or not -30 <= now - result.checked_at <= 300
+                ):
                     raise ValueError("CREDENTIAL_INVALID")
                 checked_times.append(result.checked_at)
                 value = validated_value(result.value)
@@ -672,27 +905,53 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
                 version = None
                 value = validated_value(result)
             encoded_value = value.encode("utf-8")
-            file_value = encoded_value + b"\n" if len(encoded_value) < MAX_SECRET_BYTES else encoded_value
-            gen_owned[name], held_fd = _write_file(genfd, name, file_value, retain_fd=True, **uidgid)
+            file_value = (
+                encoded_value + b"\n"
+                if len(encoded_value) < MAX_SECRET_BYTES
+                else encoded_value
+            )
+            gen_owned[name], held_fd = _write_file(
+                genfd, name, file_value, retain_fd=True, **uidgid
+            )
             generation_file_fds.append(held_fd)
-            entries[name] = dict(requested_version=spec.get("version", "latest"),
-                                 resolved_version=version, state="ENABLED" if version else "UNVERIFIED")
-        actual_transport = transport or ("metadata-rest" if structured and entries else "gcloud")
+            entries[name] = dict(
+                requested_version=spec.get("version", "latest"),
+                resolved_version=version,
+                state="ENABLED" if version else "UNVERIFIED",
+            )
+        actual_transport = transport or (
+            "metadata-rest" if structured and entries else "gcloud"
+        )
         trusted = structured and bool(entries) and actual_transport == "metadata-rest"
         if actual_transport == "metadata-rest" and not trusted:
             raise ValueError("CREDENTIAL_INVALID")
         created = clock()
-        if isinstance(created, bool) or not isinstance(created, (int, float)) or not math.isfinite(created):
+        if (
+            isinstance(created, bool)
+            or not isinstance(created, (int, float))
+            or not math.isfinite(created)
+        ):
             raise ValueError("CREDENTIAL_INVALID")
-        if trusted and any(not -30 <= created - checked <= 300 for checked in checked_times):
+        if trusted and any(
+            not -30 <= created - checked <= 300 for checked in checked_times
+        ):
             raise ValueError("CREDENTIAL_INVALID")
-        metadata = dict(schema="millefeuille-credential-generation/v1", generation=generation,
-                        created_at_unix=created, expires_at_unix=created + 18000,
-                        transport=actual_transport, principal=principal, complete=trusted, entries=entries)
+        metadata = dict(
+            schema="millefeuille-credential-generation/v1",
+            generation=generation,
+            created_at_unix=created,
+            expires_at_unix=created + 18000,
+            transport=actual_transport,
+            principal=principal,
+            complete=trusted,
+            entries=entries,
+        )
         raw = json.dumps(metadata, separators=(",", ":")).encode()
         if len(raw) > METADATA_MAX_BYTES:
             raise ValueError("CREDENTIAL_INVALID")
-        gen_owned[GENERATION_METADATA], held_fd = _write_file(genfd, GENERATION_METADATA, raw, retain_fd=True, **uidgid)
+        gen_owned[GENERATION_METADATA], held_fd = _write_file(
+            genfd, GENERATION_METADATA, raw, retain_fd=True, **uidgid
+        )
         generation_file_fds.append(held_fd)
         if set(os.listdir(genfd)) != set(gen_owned):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
@@ -700,10 +959,16 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
             observed = os.stat(name, dir_fd=genfd, follow_symlinks=False)
             _safe_stat(observed, **uidgid)
             _safe_stat(os.fstat(held_fd), **uidgid)
-            if not _same_inode(observed, expected) or observed.st_ctime_ns != expected.st_ctime_ns or observed.st_mtime_ns != expected.st_mtime_ns:
+            if (
+                not _same_inode(observed, expected)
+                or observed.st_ctime_ns != expected.st_ctime_ns
+                or observed.st_mtime_ns != expected.st_mtime_ns
+            ):
                 raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         os.fsync(genfd)
-        if not _same_inode(os.fstat(genfd), os.stat(generation, dir_fd=rootfd, follow_symlinks=False)):
+        if not _same_inode(
+            os.fstat(genfd), os.stat(generation, dir_fd=rootfd, follow_symlinks=False)
+        ):
             raise ValueError("CREDENTIAL_GENERATION_UNSAFE")
         # Recheck the actual directory path and descriptor-pinned preimage.
         # Never adopt or read old credential payloads.
@@ -716,7 +981,13 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
         finally:
             os.close(fresh_rootfd)
         if legacy_transition is not None:
-            validate_legacy_transition(legacy_transition, allowlist, runtime_root, ownership_profile_name, clock())
+            validate_legacy_transition(
+                legacy_transition,
+                allowlist,
+                runtime_root,
+                ownership_profile_name,
+                clock(),
+            )
         temporary = ".current-" + os.urandom(16).hex()
         os.symlink(generation, temporary, dir_fd=rootfd)
         owned[temporary] = os.stat(temporary, dir_fd=rootfd, follow_symlinks=False)
@@ -742,7 +1013,9 @@ def materialize(allowlist: dict, read_secret: Callable, runtime_root: Path, *, c
                 if name == generation:
                     if not published:
                         try:
-                            if _same_inode(os.stat(name, dir_fd=rootfd, follow_symlinks=False), st):
+                            if _same_inode(
+                                os.stat(name, dir_fd=rootfd, follow_symlinks=False), st
+                            ):
                                 os.rmdir(name, dir_fd=rootfd)
                         except OSError:
                             pass
@@ -783,10 +1056,24 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=Path("/run/openclaw-gateway-secrets"),
     )
-    parser.add_argument("--ownership-profile", choices=tuple(OWNERSHIP_PROFILES), default="host-1003")
-    parser.add_argument("--legacy-transition", type=Path, help="explicit reviewed metadata-only legacy preimage permission; materialize only")
+    parser.add_argument(
+        "--ownership-profile", choices=tuple(OWNERSHIP_PROFILES), default="host-1003"
+    )
+    parser.add_argument(
+        "--legacy-transition",
+        type=Path,
+        help=(
+            'explicit reviewed metadata-only legacy preimage permission'
+            '; materialize only'
+        ),
+    )
     args = parser.parse_args(argv)
-    if args.legacy_transition is not None and (not args.materialize or args.transport != "metadata-rest" or args.impersonate_sa != "openclaw-secret-resolver@openclaw-family-gateway.iam.gserviceaccount.com"):
+    if args.legacy_transition is not None and (
+        not args.materialize
+        or args.transport != "metadata-rest"
+        or args.impersonate_sa
+        != "openclaw-secret-resolver@openclaw-family-gateway.iam.gserviceaccount.com"
+    ):
         return fail("CREDENTIAL_GENERATION_UNSAFE")
     try:
         allowlist = load_allowlist(args.allowlist)
@@ -813,10 +1100,22 @@ def main(argv: list[str] | None = None) -> int:
         read_secret = rest_reader.read_value
     if args.materialize:
         try:
-            transition = load_legacy_transition(args.legacy_transition) if args.legacy_transition is not None else None
+            transition = (
+                load_legacy_transition(args.legacy_transition)
+                if args.legacy_transition is not None
+                else None
+            )
         except Exception:
             return fail("CREDENTIAL_GENERATION_UNSAFE")
-        return materialize(allowlist, read_secret, args.runtime_root, transport=args.transport, principal=args.impersonate_sa, ownership_profile_name=args.ownership_profile, legacy_transition=transition)
+        return materialize(
+            allowlist,
+            read_secret,
+            args.runtime_root,
+            transport=args.transport,
+            principal=args.impersonate_sa,
+            ownership_profile_name=args.ownership_profile,
+            legacy_transition=transition,
+        )
     return handle_protocol(allowlist, read_secret)
 
 

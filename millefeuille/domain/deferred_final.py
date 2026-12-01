@@ -1,4 +1,5 @@
 """Strict science-ready seals and ordinary exactly-once finalization."""
+
 from millefeuille.domain.protected_recovery import protected_value
 
 from pathlib import Path
@@ -17,7 +18,12 @@ def _sha(path):
 
 
 def _science_evidence(run, *, completed_reader_pins=None):
-    from millefeuille.domain.native_readmission_paths import stage_root, analysis_root, stage_path
+    from millefeuille.domain.native_readmission_paths import (
+        stage_root,
+        analysis_root,
+        stage_path,
+    )
+
     work = stage_root(run)
     paper = run.parent.parent
     require(run.parent.name == "runs" and len(_checkpoint_entries(run.parent)) == 1)
@@ -27,24 +33,41 @@ def _science_evidence(run, *, completed_reader_pins=None):
     manifest = load(paper / "manifest.json")
     require(all(manifest[k] == v for k, v in binding.items()))
     retired = None
-    intent_path = run / '07-retention-intent.json'
+    intent_path = run / "07-retention-intent.json"
     native_intent = load(intent_path) if intent_path.exists() else None
-    native_absence = (native_intent is not None and
-        native_intent.get('successor_witness', {}).get('schema') == 'millefeuille-native-epoch-retention-witness/v1'
-        and not (paper / 'source.pdf').exists())
+    native_absence = (
+        native_intent is not None
+        and native_intent.get("successor_witness", {}).get("schema")
+        == "millefeuille-native-epoch-retention-witness/v1"
+        and not (paper / "source.pdf").exists()
+    )
     if (run / "08-retention-completed.json").exists() or native_absence:
-        from millefeuille.domain.standalone_retention import validate_completed_retention
+        from millefeuille.domain.standalone_retention import (
+            validate_completed_retention,
+        )
+
         # Exact genuine PREUNLINK+07 source provenance also spans our own
         # authorized unlink -> durable08 window. This is source authentication,
         # NOT completion; native completed reader still requires actual08.
         intent = load(intent_path)
-        if intent.get('successor_witness', {}).get('schema') == 'millefeuille-native-epoch-retention-witness/v1':
-            from millefeuille.domain.parallel_stage_receipts import verify_native_epoch_retired_source
+        if (
+            intent.get("successor_witness", {}).get("schema")
+            == "millefeuille-native-epoch-retention-witness/v1"
+        ):
+            from millefeuille.domain.parallel_stage_receipts import (
+                verify_native_epoch_retired_source,
+            )
+
             retired = verify_native_epoch_retired_source(str(run))
         else:
             retired = validate_completed_retention(run)
             from millefeuille.domain.clean_retention import verify_witness
-            verify_witness(run, intent['successor_witness'], completed_reader_pins=completed_reader_pins)
+
+            verify_witness(
+                run,
+                intent["successor_witness"],
+                completed_reader_pins=completed_reader_pins,
+            )
         require(retired["source"] == manifest["source"])
     else:
         require(manifest["source"]["sha256"] == _sha(paper / "source.pdf"))
@@ -61,8 +84,11 @@ def _science_evidence(run, *, completed_reader_pins=None):
             require(not ref.is_absolute() and ".." not in ref.parts)
             path = safe_path(work / ref)
             require(_sha(path) == artifact["sha256"])
-    paths = [p for p in _checkpoint_entries(run, recursive=True)
-        if p.is_file() and p.name != RECEIPT]
+    paths = [
+        p
+        for p in _checkpoint_entries(run, recursive=True)
+        if p.is_file() and p.name != RECEIPT
+    ]
     paths += [paper / "reservation.json", paper / "manifest.json", paper / "source.pdf"]
     files = {
         str(p.relative_to(paper)): _sha(safe_path(p))
@@ -99,6 +125,7 @@ def seal(run_dir):
         **_snapshot(run),
     }
     from millefeuille.domain.native_readmission_paths import stage_path
+
     _save(stage_path(run, RECEIPT), receipt)
     from millefeuille.domain.final_durability import sync
 
@@ -121,8 +148,9 @@ def verify(receipt_path):
     receipt_path = safe_path(receipt_path)
     require(receipt_path.name == RECEIPT)
     receipt = load(receipt_path)
-    run = safe_path(receipt['run_dir'])
+    run = safe_path(receipt["run_dir"])
     from millefeuille.domain.native_readmission_paths import stage_path
+
     require(receipt_path == stage_path(run, RECEIPT))
     require(
         receipt["schema_version"]
@@ -202,7 +230,11 @@ def _completion_shape(chain):
         require(chain["execution_authority"] is False)
         require(chain["admissions_verified"] is True)
         require(chain["fresh_independent_readback"] is True)
-    for name in ("final_tail_execution", "retirement_execution", "mixed_wave_execution"):
+    for name in (
+        "final_tail_execution",
+        "retirement_execution",
+        "mixed_wave_execution",
+    ):
         if name in chain:
             fields.add(name)
     require(set(chain) == fields)
@@ -260,8 +292,15 @@ def completion_value(chain, *, keep_pdf, successor=None):
 
 
 def _classify_candidate(
-    run, store, receipt_path, receipt, *, writeback, memory_target,
-    max_revision_rounds, mixed_continuation,
+    run,
+    store,
+    receipt_path,
+    receipt,
+    *,
+    writeback,
+    memory_target,
+    max_revision_rounds,
+    mixed_continuation,
 ):
     """Original initial-classification transaction; caller owns the final Lane.
 
@@ -272,7 +311,8 @@ def _classify_candidate(
     from millefeuille.domain.clean_final import execute, prepare
     from millefeuille.domain.final_durability import sync
     from millefeuille.domain.paper_intake import (
-        clean_completion_result, publish_clean_completion,
+        clean_completion_result,
+        publish_clean_completion,
     )
 
     # Immutable local journal precedes every Decisions/science/provider call.
@@ -280,7 +320,11 @@ def _classify_candidate(
         run / "deferred-final-attempt.json",
         {
             "schema_version": "millefeuille-deferred-final-attempt/v2",
-            **({'mixed_wave_continuation': mixed_continuation} if mixed_continuation is not None else {}),
+            **(
+                {"mixed_wave_continuation": mixed_continuation}
+                if mixed_continuation is not None
+                else {}
+            ),
             "receipt_sha256": _sha(receipt_path),
             "science_receipt": {
                 "path": str(safe_path(receipt_path)),
@@ -366,6 +410,7 @@ def finalize(
     if mixed_continuation is not None:
         require(final_checkpoint is None)
         from millefeuille.domain.ordinary_mixed_resume import validate_execution
+
         validate_execution(mixed_continuation, receipt, current=True)
     require(receipt["schema_version"] == "millefeuille-deferred-science/v2")
     require(type(max_revision_rounds) is int and 0 <= max_revision_rounds <= 1)
@@ -456,8 +501,13 @@ def finalize(
             result = load(run / "06-completed.json")
         else:
             result = _classify_candidate(
-                run, store, receipt_path, receipt, writeback=writeback,
-                memory_target=memory_target, max_revision_rounds=max_revision_rounds,
+                run,
+                store,
+                receipt_path,
+                receipt,
+                writeback=writeback,
+                memory_target=memory_target,
+                max_revision_rounds=max_revision_rounds,
                 mixed_continuation=mixed_continuation,
             )
         if writeback:
@@ -497,6 +547,7 @@ def read_sealed(reference, *, completed_reader_pins=None):
     require(value["schema_version"] == "millefeuille-deferred-science/v2")
     run = safe_path(value["run_dir"])
     from millefeuille.domain.native_readmission_paths import stage_path
+
     require(Path(reference["path"]) == stage_path(run, RECEIPT))
     evidence = _science_evidence(run, completed_reader_pins=completed_reader_pins)
     require(evidence["binding"] == value["binding"])
@@ -757,10 +808,11 @@ def completion_chain(receipt_path, *, writeback, max_revision_rounds=None):
         "max_revision_rounds": admitted,
         "memory_dir": attempt["memory_dir"],
     }
-    if 'mixed_wave_continuation' in attempt:
+    if "mixed_wave_continuation" in attempt:
         from millefeuille.domain.ordinary_mixed_resume import validate_execution
-        validate_execution(attempt['mixed_wave_continuation'], receipt)
-        chain['mixed_wave_execution'] = attempt['mixed_wave_continuation']
+
+        validate_execution(attempt["mixed_wave_continuation"], receipt)
+        chain["mixed_wave_execution"] = attempt["mixed_wave_continuation"]
     if (run / "deferred-final-execution.json").exists() or (
         run / "deferred-final-continuation.json"
     ).exists():
@@ -888,15 +940,23 @@ def final_tail_checkpoint(reference, store, *, mode, memory_dir, max_revision_ro
     require(type(max_revision_rounds) is int and max_revision_rounds in (0, 1))
     memory = None if memory_dir is None else str(safe_path(memory_dir))
     if mode == COMPLETED_PRESERVED:
-        checkpoint = _retired_checkpoint(reference, receipt, run, store, memory,
-            max_revision_rounds)
+        checkpoint = _retired_checkpoint(
+            reference, receipt, run, store, memory, max_revision_rounds
+        )
         completion = _ref(run / "deferred-final-completed.json")
-        require(completion["sha256"] == R36_ANCHORS[("first",
-            "deferred-final-completed.json")][0])
-        require(verify_completed(completion)["status"] ==
-            "scientific-publication-verified-no-local-pdf")
-        return {**checkpoint, "mode": COMPLETED_PRESERVED, "completed_reference":
-            completion}
+        require(
+            completion["sha256"]
+            == R36_ANCHORS[("first", "deferred-final-completed.json")][0]
+        )
+        require(
+            verify_completed(completion)["status"]
+            == "scientific-publication-verified-no-local-pdf"
+        )
+        return {
+            **checkpoint,
+            "mode": COMPLETED_PRESERVED,
+            "completed_reference": completion,
+        }
     if mode == RETIRED_PENDING:
         return _retired_checkpoint(
             reference, receipt, run, store, memory, max_revision_rounds
@@ -937,8 +997,12 @@ def final_tail_checkpoint(reference, store, *, mode, memory_dir, max_revision_ro
         }
         present = {path for path in prepared if path.exists()}
         require(not present or present == set(prepared))
-    require(not any(path.name.startswith("standalone-writeback-NOTE")
-        for path in _checkpoint_entries(run.parent.parent)))
+    require(
+        not any(
+            path.name.startswith("standalone-writeback-NOTE")
+            for path in _checkpoint_entries(run.parent.parent)
+        )
+    )
     for path in _checkpoint_entries(run, recursive=True):
         require(not path.is_symlink())
         if path.is_file():
@@ -1025,15 +1089,20 @@ def _completed_reader_source(pins):
     current = source_pins()
     if pins is None:
         return current
-    if isinstance(pins, dict) and pins.get('schema') in {
-            'millefeuille-qualified-completed-reader/v1',
-            'millefeuille-qualified-standalone-publication-reader/v1'}:
+    if isinstance(pins, dict) and pins.get("schema") in {
+        "millefeuille-qualified-completed-reader/v1",
+        "millefeuille-qualified-standalone-publication-reader/v1",
+    }:
         # Read-only historical completion compatibility, NOT execution authority.
         # A current reviewed continuation names the frozen previous producer.
         from millefeuille.domain.postrun_reuse import read_role
-        n.require(type(pins) is dict and set(pins) == {
-            'schema', 'source_root', 'source_pins', 'completion', 'witness'})
-        historical = pins['source_pins']
+
+        n.require(
+            type(pins) is dict
+            and set(pins)
+            == {"schema", "source_root", "source_pins", "completion", "witness"}
+        )
+        historical = pins["source_pins"]
         # Historical producers need not contain modules introduced by the
         # successor. Authenticate their COMPLETE frozen package instead; this
         # read-only map must never be replaced by current execution pins.
@@ -1041,46 +1110,66 @@ def _completed_reader_source(pins):
         for name, digest in historical.items():
             n.require(type(name) is str and type(digest) is str)
             relative = Path(name)
-            n.require(not relative.is_absolute() and '..' not in relative.parts)
-            n.require(relative.parts and relative.parts[0] == 'millefeuille')
+            n.require(not relative.is_absolute() and ".." not in relative.parts)
+            n.require(relative.parts and relative.parts[0] == "millefeuille")
             n.require(relative.as_posix() == name)
-            n.require(len(digest) == 64 and all(c in '0123456789abcdef' for c in digest))
-        n.require(type(pins['source_root']) is str)
-        source = safe_path(pins['source_root'])
-        n.require(str(source) == pins['source_root'])
-        for reference in (pins['completion'], pins['witness']):
-            n.require(type(reference) is dict and set(reference) == {'path', 'sha256'})
-            n.require(type(reference['path']) is str)
-            reference_path = Path(reference['path'])
-            n.require(reference_path.is_absolute() and '..' not in reference_path.parts)
-            n.require(reference_path.as_posix() == reference['path'])
-            digest = reference['sha256']
-            n.require(type(digest) is str and len(digest) == 64 and
-                      all(c in '0123456789abcdef' for c in digest))
+            n.require(
+                len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
+            )
+        n.require(type(pins["source_root"]) is str)
+        source = safe_path(pins["source_root"])
+        n.require(str(source) == pins["source_root"])
+        for reference in (pins["completion"], pins["witness"]):
+            n.require(type(reference) is dict and set(reference) == {"path", "sha256"})
+            n.require(type(reference["path"]) is str)
+            reference_path = Path(reference["path"])
+            n.require(reference_path.is_absolute() and ".." not in reference_path.parts)
+            n.require(reference_path.as_posix() == reference["path"])
+            digest = reference["sha256"]
+            n.require(
+                type(digest) is str
+                and len(digest) == 64
+                and all(c in "0123456789abcdef" for c in digest)
+            )
         physical = {
             path.relative_to(source).as_posix(): _sha(path)
-            for path in sorted(_checkpoint_entries(source / 'millefeuille', recursive=True))
-            if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc'
+            for path in sorted(
+                _checkpoint_entries(source / "millefeuille", recursive=True)
+            )
+            if path.is_file()
+            and "__pycache__" not in path.parts
+            and path.suffix != ".pyc"
         }
         n.require(physical == historical)
-        completed = read_role(pins['completion'])
-        witness = read_role(pins['witness'])
-        run = Path(pins['witness']['path']).parent
-        n.require(Path(pins['witness']['path']) == run / '07-retention-intent.json')
-        n.require(witness['successor_witness_sha256'] == n.digest(witness['successor_witness']))
-        n.require(witness['successor_witness']['run_dir'] == str(run))
-        n.require(witness['successor_witness']['source_pins'] == historical)
-        if pins['schema'] == 'millefeuille-qualified-completed-reader/v1':
-            n.require(Path(pins['completion']['path']) == run / 'deferred-final-completed.json')
-            n.require(witness['successor_witness']['binding'] == completed['binding'])
-            n.require(completed['binding']['run_id'] == run.name)
-            n.require(completed['science_receipt']['path'] == str(run / RECEIPT))
-            n.require(witness['successor_witness']['chain']['science_receipt'] == completed['science_receipt'])
+        completed = read_role(pins["completion"])
+        witness = read_role(pins["witness"])
+        run = Path(pins["witness"]["path"]).parent
+        n.require(Path(pins["witness"]["path"]) == run / "07-retention-intent.json")
+        n.require(
+            witness["successor_witness_sha256"]
+            == n.digest(witness["successor_witness"])
+        )
+        n.require(witness["successor_witness"]["run_dir"] == str(run))
+        n.require(witness["successor_witness"]["source_pins"] == historical)
+        if pins["schema"] == "millefeuille-qualified-completed-reader/v1":
+            n.require(
+                Path(pins["completion"]["path"])
+                == run / "deferred-final-completed.json"
+            )
+            n.require(witness["successor_witness"]["binding"] == completed["binding"])
+            n.require(completed["binding"]["run_id"] == run.name)
+            n.require(completed["science_receipt"]["path"] == str(run / RECEIPT))
+            n.require(
+                witness["successor_witness"]["chain"]["science_receipt"]
+                == completed["science_receipt"]
+            )
         else:
-            n.require(completed['run_dir'] == str(run))
-            n.require(completed['status'] == 'scientific-publication-verified-no-local-pdf')
-            n.require(completed['retention_witness'] == witness['successor_witness'])
-            n.require(witness['successor_witness']['kind'] == 'publication')
+            n.require(completed["run_dir"] == str(run))
+            n.require(
+                completed["status"] == "scientific-publication-verified-no-local-pdf"
+            )
+            n.require(completed["retention_witness"] == witness["successor_witness"])
+            n.require(witness["successor_witness"]["kind"] == "publication")
         return historical
     n.require(type(pins) is dict and len(pins) == 273)
     n.require(set(pins) == set(current))
@@ -1118,8 +1207,9 @@ def final_tail_execution(run, receipt, *, completed_reader_pins=None):
     if pins == _completed_reader_source(completed_reader_pins):
         handoff = _native_final_handoff(value["continuation_record"])
         if len([path for path in paths if path.exists()]) == 2:
-            n.require(value["checkpoint"].get("prior_execution") == history[
-                "execution"])
+            n.require(
+                value["checkpoint"].get("prior_execution") == history["execution"]
+            )
     elif reference["sha256"] == R36_EXECUTION:
         history = r36_classified_history(run)
         n.require(reference == history["execution"])
@@ -1567,10 +1657,10 @@ def _retire_published(receipt_path, receipt, run, store, checkpoint, continuatio
 
 
 # Exact installed R36 own-CAS failure: historical evidence, never execution authority.
-R36_SOURCE = '1d92769a02aa03f6b5096dddf03f16d7f4d56718d3598770650611026b3c264c'
-R36_GUARD = 'e87dad62a119c5483762309bbf4f0ae1111739c9e28eb50b484a5999388b1924'
-R36_HANDOFF = '49ec6eab4a80a713ce2bcff27415eb5e70381876ae454fd3be9e775543719fc9'
-R36_EXECUTION = 'd6bbaa2f3624dd753c61d6410a26633745cb36953cb122b2937ae24c394ac112'
+R36_SOURCE = "1d92769a02aa03f6b5096dddf03f16d7f4d56718d3598770650611026b3c264c"
+R36_GUARD = "e87dad62a119c5483762309bbf4f0ae1111739c9e28eb50b484a5999388b1924"
+R36_HANDOFF = "49ec6eab4a80a713ce2bcff27415eb5e70381876ae454fd3be9e775543719fc9"
+R36_EXECUTION = "d6bbaa2f3624dd753c61d6410a26633745cb36953cb122b2937ae24c394ac112"
 R36_ANCHORS = {
     ("first", "07-retention-intent.json"): (
         "38d9d504a4d0030610162e5857eb7f56ff22ead6561c81dba3fdaa8ebbec575c",
@@ -1676,38 +1766,70 @@ R36_CLASSIFIED_FILES = {
             ".md"
         ),
     ): "bde43ad7e7d86dc8c425182da990e9414007f2033f569facfae4b6db59c73b21",
-    ("paper", "decisions/clean-final-v1/category-request.json"):
-        "e2dc03a8e4d5edfd6218f208e74056d76d57b271e75c69c1cf77a2a48f9bf6d0",
-    ("paper", "decisions/clean-final-v1/category-request.json.admission/000001.json"):
-        "5fe9968af11419e0db731b791a9a7dfd5085889f3b52db7e7e489ba2a40c7228",
-    ("paper", "decisions/clean-final-v1/category-response.json"):
-        "0e9179e149093a68da7e7dd105adf4692da72570638cfbfeb39bdd008c3734e1",
-    ("paper", "decisions/clean-final-v1/final.json"):
-        "3fa2f72c54245e91e1b7c88d585367e455f33e0f1be7a4e874205c445b9752ce",
-    ("paper", "decisions/clean-final-v1/http.json"):
-        "ead67d695ecf9ee408e6a3252199774c57e62b4fd83a2e91419e939891daa94b",
-    ("paper", "decisions/clean-final-v1/installation.json"):
-        "a4eb7f6686f026109ebc1238a9dae21036da7e425afeffe91f4104649b1d7ba2",
-    ("paper", "decisions/clean-final-v1/intent.json"):
-        "357e7ce1507780efdbf8d0c308f7785ea8415aea22e3adc2b30a2bbe4510cbb5",
-    ("paper", "decisions/clean-final-v1/request.json"):
-        "c6f13eef1b066f6e84aaa94df4bf2d13d4701e9fe0b3d0b1d4a64fe337c2350c",
-    ("paper", "decisions/clean-final-v1/request.json.admission/000001.json"):
-        "0f8d5db3ca159b24bd9f65fa93011da196e9fbdb26c0559b5772d2be40f4ed2b",
-    ("paper", "decisions/clean-final-v1/response.json"):
-        "a6892caa217d22a439626d822ca24ce32485df5037ed6b8a9c7a7932dc6c5cf4",
-    ("paper", "decisions/clean-final-v1/selected-taxonomy.json"):
-        "4b6e6f9f3409fc7904119972b351701203dc3d148e9bf1e9b0e281e3eb2b99a4",
-    ("paper", "decisions/clean-final-v1/taxonomy-lock.json"):
-        "3892aaf8aa3def1dfd48f990d8b3b8a60f94441dfed38a7936dd6a1e8a6d4d59",
-    ("paper", "decisions/clean-final-v1/transition.json"):
-        "d43d7af4bb7c65239813eb82139d8e04fa1524bd13e6f18253477ad8d1dcbf88",
-    ("run", "06-completed.json"):
-        "d59ffbb28558c3e11b20cc1a35f62ca3eec9dd6a0ecb5e0ba89642567ddb6ad7",
-    ("run", "scientific-writeback/note-payload.json"):
-        "4a1978e7ff10e8e07cd1875bb71ff3c678030393693f2e578c1a44c3c7872345",
-    ("run", "scientific-writeback/note.html"):
-        "d3ef563bdc561288440a64ded2568fe2bec6c1a5603b877079b0de3ee3e2d716",
+    (
+        "paper",
+        "decisions/clean-final-v1/category-request.json",
+    ): "e2dc03a8e4d5edfd6218f208e74056d76d57b271e75c69c1cf77a2a48f9bf6d0",
+    (
+        "paper",
+        "decisions/clean-final-v1/category-request.json.admission/000001.json",
+    ): "5fe9968af11419e0db731b791a9a7dfd5085889f3b52db7e7e489ba2a40c7228",
+    (
+        "paper",
+        "decisions/clean-final-v1/category-response.json",
+    ): "0e9179e149093a68da7e7dd105adf4692da72570638cfbfeb39bdd008c3734e1",
+    (
+        "paper",
+        "decisions/clean-final-v1/final.json",
+    ): "3fa2f72c54245e91e1b7c88d585367e455f33e0f1be7a4e874205c445b9752ce",
+    (
+        "paper",
+        "decisions/clean-final-v1/http.json",
+    ): "ead67d695ecf9ee408e6a3252199774c57e62b4fd83a2e91419e939891daa94b",
+    (
+        "paper",
+        "decisions/clean-final-v1/installation.json",
+    ): "a4eb7f6686f026109ebc1238a9dae21036da7e425afeffe91f4104649b1d7ba2",
+    (
+        "paper",
+        "decisions/clean-final-v1/intent.json",
+    ): "357e7ce1507780efdbf8d0c308f7785ea8415aea22e3adc2b30a2bbe4510cbb5",
+    (
+        "paper",
+        "decisions/clean-final-v1/request.json",
+    ): "c6f13eef1b066f6e84aaa94df4bf2d13d4701e9fe0b3d0b1d4a64fe337c2350c",
+    (
+        "paper",
+        "decisions/clean-final-v1/request.json.admission/000001.json",
+    ): "0f8d5db3ca159b24bd9f65fa93011da196e9fbdb26c0559b5772d2be40f4ed2b",
+    (
+        "paper",
+        "decisions/clean-final-v1/response.json",
+    ): "a6892caa217d22a439626d822ca24ce32485df5037ed6b8a9c7a7932dc6c5cf4",
+    (
+        "paper",
+        "decisions/clean-final-v1/selected-taxonomy.json",
+    ): "4b6e6f9f3409fc7904119972b351701203dc3d148e9bf1e9b0e281e3eb2b99a4",
+    (
+        "paper",
+        "decisions/clean-final-v1/taxonomy-lock.json",
+    ): "3892aaf8aa3def1dfd48f990d8b3b8a60f94441dfed38a7936dd6a1e8a6d4d59",
+    (
+        "paper",
+        "decisions/clean-final-v1/transition.json",
+    ): "d43d7af4bb7c65239813eb82139d8e04fa1524bd13e6f18253477ad8d1dcbf88",
+    (
+        "run",
+        "06-completed.json",
+    ): "d59ffbb28558c3e11b20cc1a35f62ca3eec9dd6a0ecb5e0ba89642567ddb6ad7",
+    (
+        "run",
+        "scientific-writeback/note-payload.json",
+    ): "4a1978e7ff10e8e07cd1875bb71ff3c678030393693f2e578c1a44c3c7872345",
+    (
+        "run",
+        "scientific-writeback/note.html",
+    ): "d3ef563bdc561288440a64ded2568fe2bec6c1a5603b877079b0de3ee3e2d716",
 }
 R36_CLASSIFIED_DIRS = {
     ("memory", "clean-43d0f0afbfd44928ad572c5fe7c32059"): (
@@ -1779,8 +1901,12 @@ def r36_classified_history(run, *, current=False, boundary=False):
     guard = read_role(guard_ref)
     config = guard["config"]
     pin(guard["continuation_record"])
-    require(all(guard["continuation_record"][field] == handoff_ref[field] for field in (
-        "path", "sha256")))
+    require(
+        all(
+            guard["continuation_record"][field] == handoff_ref[field]
+            for field in ("path", "sha256")
+        )
+    )
     require(handoff["intent"] == config["invocation_intent"])
     require(handoff["selection"] == config["selection_ref"])
     pins = execution["execution_source_pins"]
@@ -1798,9 +1924,11 @@ def r36_classified_history(run, *, current=False, boundary=False):
     first_key = min(p["item_key"] for p in guard["rows"])
     first_run = Path(guard["reservation_continuations"][first_key]["run"])
     bases = {
-        "run": run, "paper": run.parent.parent,
+        "run": run,
+        "paper": run.parent.parent,
         "store": Path(config["taxonomy_store"]),
-        "memory": Path(config["memory_dir"]), "handoff": folder,
+        "memory": Path(config["memory_dir"]),
+        "handoff": folder,
         "first": first_run,
     }
     anchors, files, directories = {}, {}, {}
@@ -1836,17 +1964,29 @@ def r36_classified_history(run, *, current=False, boundary=False):
     require(transition["lock_sha256"] == _ref(root / "taxonomy-lock.json")["sha256"])
     require(transition["predecessor"] == context["registry"]["content_identity"])
     require(transition["successor"] == successor["content_identity"])
-    require(transition["proposal_sha256"] == _ref(root / "category-response.json")[
-        "sha256"])
+    require(
+        transition["proposal_sha256"] == _ref(root / "category-response.json")["sha256"]
+    )
     previous = handoff["taxonomy_noop_cas"]
     pointer_path = str(bases["store"] / "current.json")
     predecessor = [p for p in guard["pins"] if p["path"] == pointer_path]
     require(predecessor == [previous["new_pointer"]])
-    require(predecessor[0]["sha256"] == n.digest({k: context["registry"][k] for k in (
-        "taxonomy_version", "content_identity")}))
-    successor_pointer = {**protected_value('R36_SUCCESSOR_POINTER'), "path": pointer_path}
-    expected_pointer = {k: successor[k] for k in ("taxonomy_version",
-        "content_identity")}
+    require(
+        predecessor[0]["sha256"]
+        == n.digest(
+            {
+                k: context["registry"][k]
+                for k in ("taxonomy_version", "content_identity")
+            }
+        )
+    )
+    successor_pointer = {
+        **protected_value("R36_SUCCESSOR_POINTER"),
+        "path": pointer_path,
+    }
+    expected_pointer = {
+        k: successor[k] for k in ("taxonomy_version", "content_identity")
+    }
     require(n.digest(expected_pointer) == successor_pointer["sha256"])
     if current:
         pin(successor_pointer)
@@ -1860,18 +2000,26 @@ def r36_classified_history(run, *, current=False, boundary=False):
     files[str(adoption)] = ref(adoption)
     # Preserve the actual first canonical completion; independently verify it.
     completion = _ref(first_run / "deferred-final-completed.json")
-    require(verify_completed(completion)["status"] ==
-        "scientific-publication-verified-no-local-pdf")
+    require(
+        verify_completed(completion)["status"]
+        == "scientific-publication-verified-no-local-pdf"
+    )
     return {
         "schema": "millefeuille-r36-classified-own-cas-history/v1",
-        "run_dir": str(run), "guard": guard_ref, "handoff": handoff_ref,
-        "execution": execution_ref, "first_completion": completion,
+        "run_dir": str(run),
+        "guard": guard_ref,
+        "handoff": handoff_ref,
+        "execution": execution_ref,
+        "first_completion": completion,
         "old_pointer": previous["old_pointer"],
-        "predecessor_pointer": predecessor[0], "new_pointer": successor_pointer,
+        "predecessor_pointer": predecessor[0],
+        "new_pointer": successor_pointer,
         "transition": _ref(root / "transition.json"),
         "installation": _ref(root / "installation.json"),
-        "adoption": _ref(adoption), "binding_sha256": context["binding_sha256"],
-        "files": files, "directories": directories,
+        "adoption": _ref(adoption),
+        "binding_sha256": context["binding_sha256"],
+        "files": files,
+        "directories": directories,
     }
 
 
@@ -1895,8 +2043,16 @@ def _checkpoint_entries(path, *, recursive=False):
     noatime = getattr(os, "O_NOATIME", 0)
     require(type(noatime) is int and noatime > 0)
     fields = (
-        "st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_nlink",
-        "st_size", "st_atime_ns", "st_mtime_ns", "st_ctime_ns",
+        "st_dev",
+        "st_ino",
+        "st_mode",
+        "st_uid",
+        "st_gid",
+        "st_nlink",
+        "st_size",
+        "st_atime_ns",
+        "st_mtime_ns",
+        "st_ctime_ns",
     )
 
     def identity(info):
@@ -1921,17 +2077,24 @@ def _checkpoint_entries(path, *, recursive=False):
                 for name in sorted(os.listdir(fd))
             ]
             for child_name, child_before in children:
-                require(stat.S_ISDIR(child_before.st_mode) or
-                    stat.S_ISREG(child_before.st_mode))
+                require(
+                    stat.S_ISDIR(child_before.st_mode)
+                    or stat.S_ISREG(child_before.st_mode)
+                )
                 child = directory / child_name
                 paths.append(child)
                 if recursive and stat.S_ISDIR(child_before.st_mode):
                     visit(child, fd, child_name)
-                require(identity(child_before) == identity(os.stat(
-                    child_name, dir_fd=fd, follow_symlinks=False)) ==
-                    identity(child.lstat()))
-            require(identity(before) == identity(os.fstat(fd)) ==
-                identity(directory.lstat()))
+                require(
+                    identity(child_before)
+                    == identity(os.stat(child_name, dir_fd=fd, follow_symlinks=False))
+                    == identity(child.lstat())
+                )
+            require(
+                identity(before)
+                == identity(os.fstat(fd))
+                == identity(directory.lstat())
+            )
         finally:
             os.close(fd)
 
@@ -1939,11 +2102,17 @@ def _checkpoint_entries(path, *, recursive=False):
     return paths
 
 
-
 def _terminal_identity(info):
     values = (
-        info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
-        info.st_nlink, info.st_size, info.st_atime_ns, info.st_mtime_ns,
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+        info.st_nlink,
+        info.st_size,
+        info.st_atime_ns,
+        info.st_mtime_ns,
         info.st_ctime_ns,
     )
     n.require(all(type(value) is int for value in values))
@@ -1978,7 +2147,8 @@ def _terminal_reference(reference, *, source=False):
         while chunk := os.read(fd, 1024 * 1024):
             raw += chunk
         n.require(
-            _terminal_identity(before) == _terminal_identity(opened)
+            _terminal_identity(before)
+            == _terminal_identity(opened)
             == _terminal_identity(os.fstat(fd))
             == _terminal_identity(path.lstat())
         )
@@ -2009,7 +2179,9 @@ def _terminal_snapshot(root):
     return snapshot
 
 
-def verify_existing_completed_pair(invocation_intent_reference, references, reader_source):
+def verify_existing_completed_pair(
+    invocation_intent_reference, references, reader_source
+):
     """Verify two immutable chains; not an attempt retry or execution admission."""
     import re
     import sys
@@ -2075,15 +2247,12 @@ def verify_existing_completed_pair(invocation_intent_reference, references, read
     n.require(keys == set(intent["keys"]))
     n.require(_terminal_snapshot(root) == before)
     n.require(
-        _terminal_reference(invocation_intent_reference)
-        == (intent, intent_identity)
+        _terminal_reference(invocation_intent_reference) == (intent, intent_identity)
     )
     n.require(
         _terminal_reference(selection_reference) == (selection, selection_identity)
     )
-    n.require(
-        _terminal_reference(reader_source, source=True) == (pins, pins_identity)
-    )
+    n.require(_terminal_reference(reader_source, source=True) == (pins, pins_identity))
     return {
         "schema": "millefeuille-verified-already-completed-pair/v1",
         "status": "verified-already-completed",

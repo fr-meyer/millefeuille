@@ -610,7 +610,13 @@ def _paper_inventory(
                     child = parent / name
                     if stat.S_ISDIR(custody["mode"]):
                         child_fd = stack.enter_context(
-                            _directory(child, budget, parent=parent_fd, name=name, expected=custody)
+                            _directory(
+                                child,
+                                budget,
+                                parent=parent_fd,
+                                name=name,
+                                expected=custody,
+                            )
                         )
                         directories.append(
                             (child, child_fd, _entries(child_fd, budget))

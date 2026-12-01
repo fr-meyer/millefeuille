@@ -95,8 +95,10 @@ def read_bytes(path, cap=None):
             "st_mtime_ns",
             "st_ctime_ns",
         )
+
         def identity(value):
             return tuple(getattr(value, field) for field in fields)
+
         require(
             identity(before)
             == identity(os.fstat(stream.fileno()))
@@ -406,7 +408,9 @@ async def execute(context, live):
         _normal_stage_scope(_root(c["run"]))
     read_key = credential_value("ZOTERO_READ_KEY", stage="writeback")
     require(read_key)
-    write_key = credential_value("ZOTERO_WRITE_KEY", stage="writeback") if not old else ""
+    write_key = (
+        credential_value("ZOTERO_WRITE_KEY", stage="writeback") if not old else ""
+    )
     require(old or write_key)
     deadline = time.monotonic() + 120
     reader = Transport(read_key, deadline)
@@ -477,6 +481,7 @@ async def execute(context, live):
         _normal_stage_scope(_root(c["run"]))
         from millefeuille.domain.deferred_execution import admitted_stage
         from millefeuille.domain.pipeline_receipts import dispatch_reserved
+
         with admitted_stage(journal, "note"):
             dispatch_reserved(journal, lambda: None)
         ack, ack_headers = await writer.request(

@@ -146,11 +146,15 @@ async def _get(url, secret, *, cap, pdf=False, response_metadata=None):
                     if length and not length.isdigit():
                         raise ProcessError("Invalid Zotero content length")
                     if cap is not None and length is not None and int(length) > cap:
-                        raise ProcessError("Zotero response exceeds bounded input limit")
+                        raise ProcessError(
+                            "Zotero response exceeds bounded input limit"
+                        )
                     result = bytearray()
                     async for chunk in response.aiter_raw():
                         if cap is not None and len(result) + len(chunk) > cap:
-                            raise ProcessError("Zotero response exceeds bounded input limit")
+                            raise ProcessError(
+                                "Zotero response exceeds bounded input limit"
+                            )
                         result.extend(chunk)
                     if length is not None and len(result) != int(length):
                         raise ProcessError("Zotero content-length mismatch")
@@ -216,21 +220,39 @@ async def _discover(base, secret, tag, library_type, library_id, selected_key):
         if current_secret != secret:
             raise ProcessError("Discovery credential generation changed")
         page_raw = await _get(
-            f"{base}/items/{key}/children?" + urlencode({
-                "start": len(children), "limit": 100, "format": "json",
-                "sort": "dateAdded", "direction": "asc",
-            }), secret, cap=JSON_CAP, response_metadata=metadata,
+            f"{base}/items/{key}/children?"
+            + urlencode(
+                {
+                    "start": len(children),
+                    "limit": 100,
+                    "format": "json",
+                    "sort": "dateAdded",
+                    "direction": "asc",
+                }
+            ),
+            secret,
+            cap=JSON_CAP,
+            response_metadata=metadata,
         )
-        children_pages.append({**metadata, "raw_utf8": page_raw.decode("utf-8"),
-                               "sha256": hashlib.sha256(page_raw).hexdigest(),
-                               "start": len(children)})
+        children_pages.append(
+            {
+                **metadata,
+                "raw_utf8": page_raw.decode("utf-8"),
+                "sha256": hashlib.sha256(page_raw).hexdigest(),
+                "start": len(children),
+            }
+        )
         page = _json(page_raw)
         count = metadata.get("total_results")
         current = metadata.get("last_modified_version")
-        if (not isinstance(count, str) or not count.isdigit()
-                or not isinstance(current, str) or not current.isdigit()
-                or (total is not None and int(count) != total)
-                or (version is not None and current != version)):
+        if (
+            not isinstance(count, str)
+            or not count.isdigit()
+            or not isinstance(current, str)
+            or not current.isdigit()
+            or (total is not None and int(count) != total)
+            or (version is not None and current != version)
+        ):
             raise ProcessError("Incomplete or changed child pagination metadata")
         total, version = int(count), current
         if total > 10000:
@@ -243,20 +265,23 @@ async def _discover(base, secret, tag, library_type, library_id, selected_key):
                 raise ProcessError("Repeated child pagination identity")
             seen.add(child_key)
             child_data, child_library = child.get("data", {}), child.get("library", {})
-            if (child_data.get("key") != child_key
-                    or type(child.get("version")) is not int or child["version"] < 1
-                    or type(child_data.get("version")) is not int
-                    or child_data.get("version") != child["version"]
-                    or child_library.get("type") != library_type
-                    or type(child_library.get("id")) is not int
-                    or str(child_library["id"]) != library_id):
+            if (
+                child_data.get("key") != child_key
+                or type(child.get("version")) is not int
+                or child["version"] < 1
+                or type(child_data.get("version")) is not int
+                or child_data.get("version") != child["version"]
+                or child_library.get("type") != library_type
+                or type(child_library.get("id")) is not int
+                or str(child_library["id"]) != library_id
+            ):
                 raise ProcessError("Child library/version identity mismatch")
             if child["data"].get("parentItem") != key:
                 raise ProcessError("Child parent mismatch")
         children.extend(page)
-    children_raw = json.dumps(
-        children, ensure_ascii=False, allow_nan=False
-    ).encode("utf-8")
+    children_raw = json.dumps(children, ensure_ascii=False, allow_nan=False).encode(
+        "utf-8"
+    )
     pdfs = []
     for child in children:
         child_data = child.get("data", {})
@@ -306,27 +331,39 @@ def _selected_pdf_identity(selected, args):
         expected_key = getattr(args, flag, None)
         if expected_key is not None and _key(expected_key) != attachment["key"]:
             raise ProcessError("Selected PDF attachment identity changed")
-    for flag, observed in (("expected_item_version", item["version"]),
-                           ("expected_attachment_version", attachment["version"])):
+    for flag, observed in (
+        ("expected_item_version", item["version"]),
+        ("expected_attachment_version", attachment["version"]),
+    ):
         expected = getattr(args, flag, None)
-        if expected is not None and (type(expected) is not int or expected < 1 or expected != observed):
+        if expected is not None and (
+            type(expected) is not int or expected < 1 or expected != observed
+        ):
             raise ProcessError("Selected Zotero version changed")
     links = attachment.get("links")
     if not isinstance(links, dict) or not isinstance(links.get("enclosure"), dict):
         raise ProcessError("Fresh Zotero PDF enclosure metadata required")
     enclosure = links["enclosure"]
     size, checksum = enclosure.get("length"), data.get("md5")
-    if (enclosure.get("type") != "application/pdf" or type(size) is not int
-            or not 1 <= size <= PDF_CAP or not isinstance(checksum, str)
-            or not re.fullmatch(r"[0-9a-f]{32}", checksum)):
+    if (
+        enclosure.get("type") != "application/pdf"
+        or type(size) is not int
+        or not 1 <= size <= PDF_CAP
+        or not isinstance(checksum, str)
+        or not re.fullmatch(r"[0-9a-f]{32}", checksum)
+    ):
         raise ProcessError("Fresh Zotero PDF size and MD5 required")
     expected_size = getattr(args, "expected_pdf_size", None)
-    if expected_size is not None and (type(expected_size) is not int
-            or expected_size < 1 or expected_size != size):
+    if expected_size is not None and (
+        type(expected_size) is not int or expected_size < 1 or expected_size != size
+    ):
         raise ProcessError("Selected PDF size changed in Zotero")
     expected_md5 = getattr(args, "expected_pdf_md5", None)
-    if expected_md5 is not None and (not isinstance(expected_md5, str)
-            or not re.fullmatch(r"[0-9a-f]{32}", expected_md5) or expected_md5 != checksum):
+    if expected_md5 is not None and (
+        not isinstance(expected_md5, str)
+        or not re.fullmatch(r"[0-9a-f]{32}", expected_md5)
+        or expected_md5 != checksum
+    ):
         raise ProcessError("Selected PDF checksum changed in Zotero")
     return {"byte_size": size, "md5": checksum}
 
@@ -430,6 +467,7 @@ def retained_papers(args):
         from millefeuille.domain.deferred_execution import (
             declared_roots as deferred_declared_roots,
         )
+
         roots = [
             root,
             *(
@@ -511,9 +549,11 @@ def publish_clean_completion(run, result):
 
 def extract_and_analyze(args):
     from millefeuille.domain.deferred_execution import continuing_download
+
     native_context = continuing_download()
-    if native_context is not None and native_context.get('pdf_readmission') is not None:
+    if native_context is not None and native_context.get("pdf_readmission") is not None:
         from millefeuille.domain.native_readmission_paths import readmission_extract
+
         return readmission_extract(args, native_context)
     if args.live and not args.legacy_analysis_only and not args.item_key:
         raise ProcessError("Live scientific processing requires --item-key")
@@ -560,9 +600,18 @@ def extract_and_analyze(args):
             raise ProcessError("Download continuation paper identity mismatch")
         retained = [path for path in retained if path != expected_paper]
     expected_chunk_paper = root / (
-        args.library_type + "-" + os.environ.get("ZOTERO_LIBRARY_ID", "") + "-" + str(args.item_key))
-    if chunk_resume and (continuation is not None or retained != [expected_chunk_paper]):
-        raise ProcessError("Chunk resume requires only the exact retained original paper")
+        args.library_type
+        + "-"
+        + os.environ.get("ZOTERO_LIBRARY_ID", "")
+        + "-"
+        + str(args.item_key)
+    )
+    if chunk_resume and (
+        continuation is not None or retained != [expected_chunk_paper]
+    ):
+        raise ProcessError(
+            "Chunk resume requires only the exact retained original paper"
+        )
     if retained and not chunk_resume:
         raise ProcessError(
             "Paper already has retained work; "
@@ -679,6 +728,7 @@ def extract_and_analyze(args):
 
     if chunk_resume:
         from millefeuille.domain.pdf_chunks import resume_paper_context
+
         run, binding, chunk_manifest = resume_paper_context(args, paper, selected)
         run_id = run.name
     elif continuation is None:
@@ -741,10 +791,13 @@ def extract_and_analyze(args):
     else:
         if chunk_resume:
             from millefeuille.domain.pdf_chunks import read_original
+
             pdf = read_original(paper / "source.pdf")
         else:
             pdf = asyncio.run(
-                _get(f"{base}/items/{attachment_key}/file", secret, cap=PDF_CAP, pdf=True)
+                _get(
+                    f"{base}/items/{attachment_key}/file", secret, cap=PDF_CAP, pdf=True
+                )
             )
         invalid_pdf_header = not pdf.startswith(b"%PDF-")
         if (

@@ -225,7 +225,7 @@ _CAPTURE_ERROR_CLASSES = frozenset(
 
 
 def record_generation_failure(request_path, error, stage, *, _capture_token=None):
-    """Best-effort evidence; the caller always rethrows the original generation error."""
+    "Best-effort evidence; the caller always rethrows the original generation error."
     from millefeuille.clients.direct_generation import (
         DirectGenerationError,
         safe_diagnostic,
@@ -237,7 +237,9 @@ def record_generation_failure(request_path, error, stage, *, _capture_token=None
     error.generation_failure_sha256 = None
     error.generation_failure_capture_failed = False
     try:
-        return _capture_generation_failure(request_path, error, stage, _capture_token=_capture_token)
+        return _capture_generation_failure(
+            request_path, error, stage, _capture_token=_capture_token
+        )
     except Exception as capture_error:
         error.generation_failure_sha256 = None
         error.generation_failure_capture_failed = True
@@ -245,12 +247,13 @@ def record_generation_failure(request_path, error, stage, *, _capture_token=None
         error.generation_failure_capture_error_class = (
             name if name in _CAPTURE_ERROR_CLASSES else "CaptureError"
         )
-        # No retry, readback retry, unlink, overwrite, intent update or outcome inference.
+        # No retry, readback retry, unlink, overwrite, intent update or outcome
+        # inference.
         return None
 
 
 def generation_failure_fallback(error):
-    """Sanitized non-receipt observation, not a success/no-effect or durable SHA claim."""
+    "Sanitized non-receipt observation, not a success/no-effect or durable SHA claim."
     from millefeuille.clients.direct_generation import (
         DirectGenerationError,
         safe_diagnostic,

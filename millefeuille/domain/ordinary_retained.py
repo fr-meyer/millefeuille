@@ -63,31 +63,39 @@ class Custody(dict):
             n.require(not native_metadata_active())
             n.require(key in entered and key not in self.metadata_pending)
             if key in self.retired:
-                _final_only_access(value,self,key)
+                _final_only_access(value, self, key)
             elif key in self.frozen:
-                _readmission_access(self,key)
+                _readmission_access(self, key)
             for _ in range(8):
-                stamp = validate(value,self,key,entered)
+                stamp = validate(value, self, key, entered)
                 with self.lock:
                     if stamp != _custody_stamp(self):
                         continue
                     n.require(not self.failed and key not in self.metadata_pending)
-                    return copy.deepcopy([*self.get(key,{}).values(),
-                                          *self.metadata_committed.get(key,{}).values(),
-                                          *self.taxonomy])
+                    return copy.deepcopy(
+                        [
+                            *self.get(key, {}).values(),
+                            *self.metadata_committed.get(key, {}).values(),
+                            *self.taxonomy,
+                        ]
+                    )
             # One complete local validation while native custody commits are
             # excluded closes the validate->wire projection race. This is NOT
             # a provider/stage retry or a serialized scientific pipeline.
             with self.lock:
                 n.require(not self.failed and key not in self.metadata_pending)
                 _validate_parallel(value, self, key, entered)
-                return copy.deepcopy([*self.get(key,{}).values(),
-                                      *self.metadata_committed.get(key,{}).values(),
-                                      *self.taxonomy])
+                return copy.deepcopy(
+                    [
+                        *self.get(key, {}).values(),
+                        *self.metadata_committed.get(key, {}).values(),
+                        *self.taxonomy,
+                    ]
+                )
         with self.lock:
             n.require(key not in self.retired and key not in self.frozen)
-            validate(value,self,key,entered)
-            return [*self.get(key,{}).values(), *self.taxonomy]
+            validate(value, self, key, entered)
+            return [*self.get(key, {}).values(), *self.taxonomy]
 
 
 def directory_ref(path):
@@ -144,7 +152,7 @@ def ref(path, pdf_identity=None):
 
 
 def pin(value):
-    if value.get('kind') == 'retired-native-pdf':
+    if value.get("kind") == "retired-native-pdf":
         _pin_native_retired(value)
         return
     if value.get("kind") == "retired-pdf":
@@ -210,6 +218,7 @@ def bounded(path, budget=None):
     if not path.exists():
         return
     from millefeuille.domain.ordinary_continue import _native_entries
+
     for name, _ in _native_entries(path):
         budget[0] += 1
         yield path / name
@@ -370,23 +379,41 @@ def _validate(value, custody, current_key, entered):
     for row in value["rows"]:
         key = row["item_key"]
         if key in custody.inert_metadata:
-            if custody.inert_metadata[key]['checkpoint']['mode'] == 'sealed-science-resume':
-                from millefeuille.domain.ordinary_seeded_prefix_resume import validate_inert_science_metadata
-                validate_inert_science_metadata(value,custody,key)
+            if (
+                custody.inert_metadata[key]["checkpoint"]["mode"]
+                == "sealed-science-resume"
+            ):
+                from millefeuille.domain.ordinary_seeded_prefix_resume import (
+                    validate_inert_science_metadata,
+                )
+
+                validate_inert_science_metadata(value, custody, key)
             else:
-                from millefeuille.domain.retained_native_metadata import validate_inert_metadata
+                from millefeuille.domain.retained_native_metadata import (
+                    validate_inert_metadata,
+                )
+
                 validate_inert_metadata(value, custody, key)
             continue
         if key in custody.completed_anchors:
-            adopted = _historical_adoption(value,custody,key)
-            n.require(adopted['final_checkpoint'] == custody.completed_anchors[key])
+            adopted = _historical_adoption(value, custody, key)
+            n.require(adopted["final_checkpoint"] == custody.completed_anchors[key])
             n.require(key in custody.retired)
             continue
-        if key in custody.readmissions or key in custody.admission_bootstraps or (key in custody.metadata_pending and
-                custody.metadata_pending[key]['facts']['kind'] == 'admission'):
-            adopted = _historical_adoption(value,custody,key)
-            item = adopted['passive_checkpoint']['item']
-            n.require(item['status'] == 'ineligible-before-provider' and item.get('outcome') != 'UNKNOWN')
+        if (
+            key in custody.readmissions
+            or key in custody.admission_bootstraps
+            or (
+                key in custody.metadata_pending
+                and custody.metadata_pending[key]["facts"]["kind"] == "admission"
+            )
+        ):
+            adopted = _historical_adoption(value, custody, key)
+            item = adopted["passive_checkpoint"]["item"]
+            n.require(
+                item["status"] == "ineligible-before-provider"
+                and item.get("outcome") != "UNKNOWN"
+            )
             continue
         paper = Path(config["output_dir"]) / ("user-" + library + "-" + key)
         # The exact authenticated initial producer is registered atomically
@@ -432,6 +459,7 @@ def _validate(value, custody, current_key, entered):
         adopted = value.get("reservation_continuations", {}).get(key)
         if adopted is not None and "passive_checkpoint" in adopted:
             from millefeuille.domain.ordinary_mixed_resume import validate_passive
+
             n.require(key in custody.frozen)
             n.require(not os.path.lexists(started))
             validate_passive(adopted, row, config, custody.get(key, {}))
@@ -446,7 +474,10 @@ def _validate(value, custody, current_key, entered):
                 n.require(committed is not None)
                 if committed != original_ref:
                     n.require(path in pdfs)
-                    n.require(committed["kind"] in {"retired-pdf", "retired-native-pdf", "retiring-pdf"})
+                    n.require(
+                        committed["kind"]
+                        in {"retired-pdf", "retired-native-pdf", "retiring-pdf"}
+                    )
                     n.require(committed["original"] == original_ref)
                     n.require(committed["run_dir"] == adopted["run"])
                 _pin_owned(custody, key, committed)
@@ -503,7 +534,10 @@ def _validate(value, custody, current_key, entered):
         # to freshly pin a foreign worker's possible partial publication.
         for path in (manifest, pdf):
             committed = previous.get(str(path))
-            retired = committed is not None and committed.get("kind") in {"retired-pdf", "retired-native-pdf"}
+            retired = committed is not None and committed.get("kind") in {
+                "retired-pdf",
+                "retired-native-pdf",
+            }
             if str(path) in custody.producers.get(key, {}):
                 _pin_producer(value, custody, key, path)
             elif committed is not None and committed.get("kind") == "retiring-pdf":
@@ -741,12 +775,16 @@ def taxonomy_successors(value, custody):
     for reference in custody.taxonomy:
         pin(reference)
         proof = read_role(reference)
-        n.require(proof["schema"] in {
-            "millefeuille-native-taxonomy-cas-custody/v1",
-            "millefeuille-native-taxonomy-epoch-cas-custody/v1",
-        })
-        n.require(proof["guard"] == _ref(Path(value["events"]).parent /
-            "retained-guard.json"))
+        n.require(
+            proof["schema"]
+            in {
+                "millefeuille-native-taxonomy-cas-custody/v1",
+                "millefeuille-native-taxonomy-epoch-cas-custody/v1",
+            }
+        )
+        n.require(
+            proof["guard"] == _ref(Path(value["events"]).parent / "retained-guard.json")
+        )
         n.require(proof["execution_source_pins"] == source_pins())
         n.require(proof["intent"] == value["config"]["invocation_intent"])
         n.require(proof["selection"] == value["config"]["selection_ref"])
@@ -762,10 +800,13 @@ def taxonomy_successors(value, custody):
         n.require(n.load(paper / "reservation.json")["run_id"] == run.name)
         n.require(proof["stage"] == "classification")
         n.require(type(proof["revision"]) is int and proof["revision"] in (0, 1))
-        n.require(proof["fence"] == _ref(fence / (value["config"]["library_id"] + "-" +
-            key + ".json")))
-        n.require(read_role(proof["fence"])["authority_sha256"] == proof["intent"][
-            "sha256"])
+        n.require(
+            proof["fence"]
+            == _ref(fence / (value["config"]["library_id"] + "-" + key + ".json"))
+        )
+        n.require(
+            read_role(proof["fence"])["authority_sha256"] == proof["intent"]["sha256"]
+        )
         before, after = proof["old_pointer"], proof["new_pointer"]
         path = str(Path(value["config"]["taxonomy_store"]) / "current.json")
         n.require(before["path"] == after["path"] == path)
@@ -774,8 +815,10 @@ def taxonomy_successors(value, custody):
         n.require(before == records.get(path, originals[0]))
         verify_taxonomy_successor(proof)
         records[path] = after
-        for original in [originals[0], *[p for p in value.get("continuation_history",
-            ()) if p["path"] == path]]:
+        for original in [
+            originals[0],
+            *[p for p in value.get("continuation_history", ()) if p["path"] == path],
+        ]:
             n.require(original == originals[0])
             result[n.digest(original)] = after
     for successor in records.values():
@@ -796,12 +839,16 @@ def taxonomy_role_paths(context, successor):
     final = n.load(root / "final.json")
     n.require(final["binding"] == context["binding"])
     n.require(final["decision"] == decision and final["chosen_id"] == chosen)
-    lock = {"schema_version": "millefeuille-clean-paper-lock/v1",
+    lock = {
+        "schema_version": "millefeuille-clean-paper-lock/v1",
         "binding_sha256": context["binding_sha256"],
-        "registry_snapshot": successor}
+        "registry_snapshot": successor,
+    }
     n.require(n.load(root / "taxonomy-lock.json") == lock)
-    n.require(final["final_lock_identity"] == "sha256:" +
-        hashlib.sha256(n.canonical(lock)).hexdigest())
+    n.require(
+        final["final_lock_identity"]
+        == "sha256:" + hashlib.sha256(n.canonical(lock)).hexdigest()
+    )
     paths = {
         "intent": root / "intent.json",
         "selected": root / "selected-taxonomy.json",
@@ -820,11 +867,16 @@ def taxonomy_role_paths(context, successor):
     else:
         paths.update(response=root / "response.json", http=root / "http.json")
         forbidden = ("bootstrap.json",)
-    n.require(not any((root / name).exists() or (root / name).is_symlink()
-        for name in forbidden))
+    n.require(
+        not any(
+            (root / name).exists() or (root / name).is_symlink() for name in forbidden
+        )
+    )
     if decision["chosen_id"] == CREATE:
-        paths.update(category_request=root / "category-request.json",
-            category_response=root / "category-response.json")
+        paths.update(
+            category_request=root / "category-request.json",
+            category_response=root / "category-response.json",
+        )
     return paths
 
 
@@ -834,8 +886,10 @@ def verify_taxonomy_successor(proof):
             verify_taxonomy_epoch_custody,
         )
 
-        n.require(verify_taxonomy_epoch_custody.__module__ ==
-                  "millefeuille.domain.parallel_stage_receipts")
+        n.require(
+            verify_taxonomy_epoch_custody.__module__
+            == "millefeuille.domain.parallel_stage_receipts"
+        )
         n.require(verify_taxonomy_epoch_custody(proof) is True)
         return
     """Exact native Decision/install/adoption and pointer bytes, no ancestry search."""
@@ -849,16 +903,18 @@ def verify_taxonomy_successor(proof):
     root = directory(run, proof["revision"])
     verify(context)
     refs = proof["refs"]
-    paths = taxonomy_role_paths(context,
-        n.load(root / "taxonomy-lock.json")["registry_snapshot"])
+    paths = taxonomy_role_paths(
+        context, n.load(root / "taxonomy-lock.json")["registry_snapshot"]
+    )
     n.require(set(refs) == set(paths))
     n.require(all(record["path"] == str(paths[role]) for role, record in refs.items()))
     n.require(context["binding_sha256"] == proof["binding_sha256"])
     for record in refs.values():
         pin(record)
     transition = read_role(refs["transition"])
-    n.require(transition == read_role(refs["installation"]) == read_role(refs[
-        "adoption"]))
+    n.require(
+        transition == read_role(refs["installation"]) == read_role(refs["adoption"])
+    )
     final, lock = read_role(refs["final"]), read_role(refs["lock"])
     selected = read_role(refs["selected"])
     successor = lock["registry_snapshot"]
@@ -916,43 +972,70 @@ def installing_taxonomy(value, custody, entered, key, path, taxonomy):
         validate(value, custody, key, entered)
         n.require(key not in custody.retired and key not in custody.failed)
         before = ref(path)
-        n.require(n.load(path) == {k: context["registry"][k] for k in (
-            "taxonomy_version", "content_identity")})
+        n.require(
+            n.load(path)
+            == {
+                k: context["registry"][k]
+                for k in ("taxonomy_version", "content_identity")
+            }
+        )
         n.require(not (root / "installation.json").exists())
         # Native branch and immutable pre-install roles must bind BEFORE CAS.
         paths = taxonomy_role_paths(context, taxonomy["successor"])
         n.require(n.load(root / "transition.json") == taxonomy["transition"])
-        preinstall = {role: ref(target) for role, target in paths.items()
-            if role not in {"installation", "adoption", "after_version"}}
+        preinstall = {
+            role: ref(target)
+            for role, target in paths.items()
+            if role not in {"installation", "adoption", "after_version"}
+        }
         try:
             yield
             verify(context)
             n.require(n.load(root / "transition.json") == taxonomy["transition"])
-            n.require(n.load(root / "taxonomy-lock.json")["registry_snapshot"] ==
-                taxonomy["successor"])
+            n.require(
+                n.load(root / "taxonomy-lock.json")["registry_snapshot"]
+                == taxonomy["successor"]
+            )
             after = ref(path)
-            n.require(n.load(path) == {k: taxonomy["successor"][k] for k in (
-                "taxonomy_version", "content_identity")})
+            n.require(
+                n.load(path)
+                == {
+                    k: taxonomy["successor"][k]
+                    for k in ("taxonomy_version", "content_identity")
+                }
+            )
             refs = {role: ref(target) for role, target in paths.items()}
-            n.require(all(refs[role] == expected for role, expected in
-                preinstall.items()))
+            n.require(
+                all(refs[role] == expected for role, expected in preinstall.items())
+            )
             proof = {
                 "schema": "millefeuille-native-taxonomy-cas-custody/v1",
                 "guard": _ref(Path(value["events"]).parent / "retained-guard.json"),
-                "intent": config["invocation_intent"], "selection": config[
-                    "selection_ref"],
-                "item_key": key, "run_dir": str(run), "stage": "classification",
+                "intent": config["invocation_intent"],
+                "selection": config["selection_ref"],
+                "item_key": key,
+                "run_dir": str(run),
+                "stage": "classification",
                 "revision": context.get("revision", 0),
                 "reservation": ref(paper / "reservation.json"),
                 "execution_source_pins": source_pins(),
-                "fence": _ref(store / "paper-lifecycle-ownership" / (config[
-                    "library_id"] + "-" + key + ".json")),
+                "fence": _ref(
+                    store
+                    / "paper-lifecycle-ownership"
+                    / (config["library_id"] + "-" + key + ".json")
+                ),
                 "binding_sha256": context["binding_sha256"],
-                "old_pointer": before, "new_pointer": after, "refs": refs,
-                "before": {k: context["registry"][k] for k in ("taxonomy_version",
-                    "content_identity")},
-                "after": {k: taxonomy["successor"][k] for k in ("taxonomy_version",
-                    "content_identity")},
+                "old_pointer": before,
+                "new_pointer": after,
+                "refs": refs,
+                "before": {
+                    k: context["registry"][k]
+                    for k in ("taxonomy_version", "content_identity")
+                },
+                "after": {
+                    k: taxonomy["successor"][k]
+                    for k in ("taxonomy_version", "content_identity")
+                },
             }
             verify_taxonomy_successor(proof)
             record = root / "retained-taxonomy-custody.json"
@@ -965,21 +1048,26 @@ def installing_taxonomy(value, custody, entered, key, path, taxonomy):
 
 
 def _custody_stamp(custody):
-    return n.digest({"refs": dict(custody), "taxonomy": custody.taxonomy,
-                     "initializing": sorted(custody.initializing),
-                     "failed": sorted(custody.failed),
-                     "retired": sorted(custody.retired),
-                     "frozen": sorted(custody.frozen),
-                     "retirements": custody.retirements,
-                     "retirement_intents": custody.retirement_intents,
-                     "producers": custody.producers,
-                     "metadata_pending": custody.metadata_pending,
-                     "metadata_committed": custody.metadata_committed,
-                     "inert_metadata": custody.inert_metadata,
-                     "metadata_used": sorted(custody.metadata_used),
-                     "completed_anchors": custody.completed_anchors,
-                     "readmissions": custody.readmissions,
-                     "admission_bootstraps": custody.admission_bootstraps})
+    return n.digest(
+        {
+            "refs": dict(custody),
+            "taxonomy": custody.taxonomy,
+            "initializing": sorted(custody.initializing),
+            "failed": sorted(custody.failed),
+            "retired": sorted(custody.retired),
+            "frozen": sorted(custody.frozen),
+            "retirements": custody.retirements,
+            "retirement_intents": custody.retirement_intents,
+            "producers": custody.producers,
+            "metadata_pending": custody.metadata_pending,
+            "metadata_committed": custody.metadata_committed,
+            "inert_metadata": custody.inert_metadata,
+            "metadata_used": sorted(custody.metadata_used),
+            "completed_anchors": custody.completed_anchors,
+            "readmissions": custody.readmissions,
+            "admission_bootstraps": custody.admission_bootstraps,
+        }
+    )
 
 
 def _validate_parallel(value, custody, current_key, entered):
@@ -1027,10 +1115,10 @@ def _validate_parallel(value, custody, current_key, entered):
 
 
 def _pin_owned(custody, key, record):
-    if record.get('kind') == 'retired-native-pdf':
+    if record.get("kind") == "retired-native-pdf":
         _pin_native_retired(record)
         return
-    if record.get('kind') == 'retired-pdf' and key in custody.completed_anchors:
+    if record.get("kind") == "retired-pdf" and key in custody.completed_anchors:
         _pin_preserved_retired(record)
         return
     if record.get("kind") != "retiring-pdf":
@@ -1045,8 +1133,14 @@ def _pin_owned(custody, key, record):
     n.require(value["item_key"] == key and record["run_dir"] == value["run_dir"])
     original = record["original"]
     n.require(value["originals"].get(record["path"]) == original)
-    n.require({k: v for k, v in record.items()
-               if k not in {"kind", "original", "run_dir", "transition"}} == original)
+    n.require(
+        {
+            k: v
+            for k, v in record.items()
+            if k not in {"kind", "original", "run_dir", "transition"}
+        }
+        == original
+    )
     # Existing source remains byte/physical pinned. Only THIS exact authorized
     # transition may tolerate its absence after the real native07 is durable.
     if os.path.lexists(original["path"]):
@@ -1083,8 +1177,12 @@ def _pin_owned(custody, key, record):
     for path, source in value["originals"].items():
         identity = intent["files"][path]
         n.require(set(identity) == {"dev", "ino", "size", "mtime_ns", "ctime_ns"})
-        n.require(all(str(item) == source["custody"][field]
-                      for field, item in identity.items()))
+        n.require(
+            all(
+                str(item) == source["custody"][field]
+                for field, item in identity.items()
+            )
+        )
 
 
 @contextmanager
@@ -1104,7 +1202,8 @@ def retiring(value, custody, entered, key, run):
 def _retiring_parallel(value, custody, entered, key, run):
     from millefeuille.domain.parallel_item_scope import require_current
     from millefeuille.domain.standalone_retention import (
-        _pdf_paths, validate_completed_retention,
+        _pdf_paths,
+        validate_completed_retention,
     )
     from millefeuille.domain.deferred_final import source_pins
 
@@ -1116,7 +1215,7 @@ def _retiring_parallel(value, custody, entered, key, run):
     n.require(custody.parallel and key in entered and key not in custody.retired)
     n.require(key not in custody.metadata_pending and not native_metadata_active())
     if key in custody.frozen:
-        _readmission_access(custody,key)
+        _readmission_access(custody, key)
     n.require(facts["item_key"] == key and facts["run"] == str(run))
     n.require(facts["intent"] == config["invocation_intent"])
     n.require(facts["selection"] == config["selection_ref"])
@@ -1127,23 +1226,30 @@ def _retiring_parallel(value, custody, entered, key, run):
     for name in ("07-retention-intent.json", "08-retention-completed.json"):
         n.require(not os.path.lexists(run / name))
     # Typed epoch provenance is fixed native readback, never legacy SCIENCE05.
-    typed = facts.get('retention07_hook',{}).get('source_path') == 'millefeuille/domain/parallel_native_stages.py'
-    owner = _native_retention_owner(facts['proof']) if typed else None
+    typed = (
+        facts.get("retention07_hook", {}).get("source_path")
+        == "millefeuille/domain/parallel_native_stages.py"
+    )
+    owner = _native_retention_owner(facts["proof"]) if typed else None
     if owner:
-        n.require(owner['item_key'] == key and owner['run_dir'] == str(run))
-        native = n.load(owner['native_binding']['path'])
-        started = n.load(facts['ownership']['path'])
-        n.require(started['binding'] == owner['native_binding'])
-        n.require(started['predecessor'] == owner['canonical_refs'][0])
+        n.require(owner["item_key"] == key and owner["run_dir"] == str(run))
+        native = n.load(owner["native_binding"]["path"])
+        started = n.load(facts["ownership"]["path"])
+        n.require(started["binding"] == owner["native_binding"])
+        n.require(started["predecessor"] == owner["canonical_refs"][0])
     # Canonical legacy ancestors are independently derived, never crawled.
-    checkpoint = value.get("reservation_continuations", {}).get(key, {}).get("final_checkpoint")
+    checkpoint = (
+        value.get("reservation_continuations", {}).get(key, {}).get("final_checkpoint")
+    )
     if checkpoint is not None and owner is None:
         from millefeuille.domain.clean_retention import _verification_refs
         from millefeuille.domain.deferred_final import completion_chain
 
-        canonical = completion_chain(checkpoint["science_receipt"]["path"],
-                                     writeback=config["writeback"],
-                                     max_revision_rounds=config["max_revision_rounds"])
+        canonical = completion_chain(
+            checkpoint["science_receipt"]["path"],
+            writeback=config["writeback"],
+            max_revision_rounds=config["max_revision_rounds"],
+        )
         n.require(canonical["binding"]["item_key"] == key)
         n.require(canonical["execution_authority"] is False)
         additions = {}
@@ -1158,74 +1264,111 @@ def _retiring_parallel(value, custody, entered, key, run):
                     n.require(custody[key][path] == record)
                 else:
                     custody[key][path] = record
-    paths = [n.safe_path(path) for path in owner['deletion_set']] if owner else _pdf_paths(run)
+    paths = (
+        [n.safe_path(path) for path in owner["deletion_set"]]
+        if owner
+        else _pdf_paths(run)
+    )
     additions = {}
     if owner:
-        for reference in owner['canonical_refs']:
-            if n.safe_path(reference['path']).is_relative_to(paper):
-                record = ref(reference['path'])
-                n.require(record['sha256'] == reference['sha256'])
-                additions[record['path']] = record
+        for reference in owner["canonical_refs"]:
+            if n.safe_path(reference["path"]).is_relative_to(paper):
+                record = ref(reference["path"])
+                n.require(record["sha256"] == reference["sha256"])
+                additions[record["path"]] = record
     originals = {str(p): ref(p) for p in paths}
     n.require(len(originals) == 2)
     marker = Path(value["events"]) / (key + "-retirement-in-progress.json")
     n.require(not os.path.lexists(marker))  # Orphan is a typed hold, not retry.
-    journal = {"schema": "millefeuille-native-retirement-transition/v1",
-               "state": "REGISTERED_NOT_REPLAYABLE",
-               "item_key": key, "run_dir": str(run),
-               "intent": facts["intent"], "selection": facts["selection"],
-               "epoch": facts["epoch"], "revision": facts["revision"],
-               "effect_proof": facts["proof"], "ownership": facts["ownership"],
-               "execution_source_pins": source_pins(), "originals": originals}
+    journal = {
+        "schema": "millefeuille-native-retirement-transition/v1",
+        "state": "REGISTERED_NOT_REPLAYABLE",
+        "item_key": key,
+        "run_dir": str(run),
+        "intent": facts["intent"],
+        "selection": facts["selection"],
+        "epoch": facts["epoch"],
+        "revision": facts["revision"],
+        "effect_proof": facts["proof"],
+        "ownership": facts["ownership"],
+        "execution_source_pins": source_pins(),
+        "originals": originals,
+    }
     # Small journal fsync occurs before registration and before any unlink.
     if owner:
-        journal['native_epoch_owner'] = owner
+        journal["native_epoch_owner"] = owner
     n.save_new(marker, journal)
     transition = ref(marker)
     with custody.lock:
         n.require(key not in custody.retirements and key not in custody.retired)
         n.require(not custody.failed)
         n.require(key not in custody.frozen or key in custody.readmissions)
-        for path,record in additions.items():
-            n.require(attributes(Path(path).lstat()) == record['custody'])
-            if path in custody[key]: n.require(custody[key][path] == record)
-            else: custody[key][path] = record
-        n.require(custody[key][str(paper / "source.pdf")] == originals[str(paper / "source.pdf")])
+        for path, record in additions.items():
+            n.require(attributes(Path(path).lstat()) == record["custody"])
+            if path in custody[key]:
+                n.require(custody[key][path] == record)
+            else:
+                custody[key][path] = record
+        n.require(
+            custody[key][str(paper / "source.pdf")]
+            == originals[str(paper / "source.pdf")]
+        )
         for path, original in originals.items():
             n.require(attributes(n.safe_path(path).lstat()) == original["custody"])
         custody.retirements[key] = transition
         for path, original in originals.items():
-            custody[key][path] = {**original, "kind": "retiring-pdf",
-                                  "original": original, "run_dir": str(run),
-                                  "transition": transition}
+            custody[key][path] = {
+                **original,
+                "kind": "retiring-pdf",
+                "original": original,
+                "run_dir": str(run),
+                "transition": transition,
+            }
     try:
         # Full hashes, cloud verification, native07/08, unlink and fsync are
         # item-owned and intentionally OUTSIDE the shared custody lock.
         yield
         if owner:
-            from millefeuille.domain.parallel_stage_receipts import verify_native_epoch_completed_retention
+            from millefeuille.domain.parallel_stage_receipts import (
+                verify_native_epoch_completed_retention,
+            )
+
             binding = verify_native_epoch_completed_retention(str(run))
-            n.require(binding['native_binding'] == owner['native_binding'])
+            n.require(binding["native_binding"] == owner["native_binding"])
         else:
             binding = validate_completed_retention(run)
         n.require(binding["item_key"] == key and binding["run_dir"] == str(run))
         n.require(str(binding["library_id"]) == config["library_id"])
         intent = n.load(run / "07-retention-intent.json")
-        receipts = [ref(run / name) for name in ("07-retention-intent.json", "08-retention-completed.json")]
+        receipts = [
+            ref(run / name)
+            for name in ("07-retention-intent.json", "08-retention-completed.json")
+        ]
         successors = {}
         for path, original in originals.items():
             _pin_owned(custody, key, custody[key][path])
             n.require(original["sha256"] == binding["source"]["sha256"])
             n.require(original["custody"]["nlink"] == "1")
-            n.require(original["custody"]["size"] == str(binding["source"]["byte_size"]))
+            n.require(
+                original["custody"]["size"] == str(binding["source"]["byte_size"])
+            )
             expected = intent["files"][path]
-            n.require(all(str(item) == original["custody"][field]
-                          for field, item in expected.items()))
-            successor = {**original, 'kind': 'retired-native-pdf' if owner else 'retired-pdf',
-                         'original': original, 'run_dir': str(run), 'retirement_refs': receipts}
+            n.require(
+                all(
+                    str(item) == original["custody"][field]
+                    for field, item in expected.items()
+                )
+            )
+            successor = {
+                **original,
+                "kind": "retired-native-pdf" if owner else "retired-pdf",
+                "original": original,
+                "run_dir": str(run),
+                "retirement_refs": receipts,
+            }
             if owner:
-                successor['native_binding'] = owner['native_binding']
-                successor['deletion_set'] = sorted(owner['deletion_set'])
+                successor["native_binding"] = owner["native_binding"]
+                successor["deletion_set"] = sorted(owner["deletion_set"])
                 _pin_native_retired(successor)
             successors[path] = successor
         with custody.lock:
@@ -1257,8 +1400,9 @@ def retirement_transition_status(transition):
 
 
 @contextmanager
-def installing_parallel_taxonomy(value, custody, entered, key, path,
-                                 proof_path, proof_sha256):
+def installing_parallel_taxonomy(
+    value, custody, entered, key, path, proof_path, proof_sha256
+):
     """Short actual pointer commit, never enclose model/network work here.
 
     The fixed native reader authenticates a PREPARED immutable epoch receipt
@@ -1279,8 +1423,10 @@ def installing_parallel_taxonomy(value, custody, entered, key, path,
     n.require(path == n.safe_path(config["taxonomy_store"]) / "current.json")
     proof_path = n.safe_path(proof_path)
     n.require(n.sha(n.read_bytes(proof_path)) == proof_sha256)
-    n.require(verify_taxonomy_epoch_precommit.__module__ ==
-              "millefeuille.domain.parallel_stage_receipts")
+    n.require(
+        verify_taxonomy_epoch_precommit.__module__
+        == "millefeuille.domain.parallel_stage_receipts"
+    )
     prepared = verify_taxonomy_epoch_precommit(proof_path, proof_sha256)
     n.require(prepared["schema"] == "millefeuille-native-taxonomy-epoch-precommit/v1")
     n.require(prepared["producer_authenticated"] is True)
@@ -1297,8 +1443,11 @@ def installing_parallel_taxonomy(value, custody, entered, key, path,
     n.require(destination.name == "retained-taxonomy-custody.json")
     n.require(not os.path.lexists(destination))
     reservation_ref = ref(paper / "reservation.json")
-    fence_path = store / "paper-lifecycle-ownership" / (
-        config["library_id"] + "-" + key + ".json")
+    fence_path = (
+        store
+        / "paper-lifecycle-ownership"
+        / (config["library_id"] + "-" + key + ".json")
+    )
     fence_ref = {"path": str(fence_path), "sha256": n.sha(n.read_bytes(fence_path))}
     validate(value, custody, key, entered)
     with custody.lock:
@@ -1311,19 +1460,33 @@ def installing_parallel_taxonomy(value, custody, entered, key, path,
             yield
             after = ref(path)
             n.require(n.load(path) == prepared["after"])
-            proof = {"schema": "millefeuille-native-taxonomy-epoch-cas-custody/v1",
-                     "intent": facts["intent"], "selection": facts["selection"],
-                     "item_key": key, "run_dir": facts["run"],
-                     "epoch": facts["epoch"], "stage": "classification",
-                     "revision": facts["revision"],
-                     "guard": {"path": str(Path(value["events"]).parent / "retained-guard.json"),
-                               "sha256": n.sha(n.read_bytes(Path(value["events"]).parent / "retained-guard.json"))},
-                     "prepared": {"path": str(proof_path), "sha256": proof_sha256},
-                     "effect_proof": facts["proof"],
-                     "reservation": reservation_ref, "fence": fence_ref,
-                     "execution_source_pins": facts["source_pins"],
-                     "old_pointer": before, "new_pointer": after,
-                     "before": prepared["before"], "after": prepared["after"]}
+            proof = {
+                "schema": "millefeuille-native-taxonomy-epoch-cas-custody/v1",
+                "intent": facts["intent"],
+                "selection": facts["selection"],
+                "item_key": key,
+                "run_dir": facts["run"],
+                "epoch": facts["epoch"],
+                "stage": "classification",
+                "revision": facts["revision"],
+                "guard": {
+                    "path": str(Path(value["events"]).parent / "retained-guard.json"),
+                    "sha256": n.sha(
+                        n.read_bytes(
+                            Path(value["events"]).parent / "retained-guard.json"
+                        )
+                    ),
+                },
+                "prepared": {"path": str(proof_path), "sha256": proof_sha256},
+                "effect_proof": facts["proof"],
+                "reservation": reservation_ref,
+                "fence": fence_ref,
+                "execution_source_pins": facts["source_pins"],
+                "old_pointer": before,
+                "new_pointer": after,
+                "before": prepared["before"],
+                "after": prepared["after"],
+            }
             n.save_new(destination, proof)
             custody.taxonomy.append(ref(destination))
         except BaseException:
@@ -1344,9 +1507,9 @@ def publishing(value, custody, entered, key, path, *, taxonomy=None):
     if custody.parallel:
         n.require(not native_metadata_active() and key not in custody.metadata_pending)
         if key in custody.retired:
-            _final_only_access(value,custody,key)
+            _final_only_access(value, custody, key)
         elif key in custody.frozen:
-            _readmission_access(custody,key)
+            _readmission_access(custody, key)
     if not custody.parallel:
         with _publishing_legacy(value, custody, entered, key, path, taxonomy=taxonomy):
             yield
@@ -1373,12 +1536,16 @@ def _producer_path_kind(paper, path):
     if path == paper:
         return "initial-paper"
     if path.parent == paper and path.name in {
-        "reservation.json", "manifest.json", "source.pdf"
+        "reservation.json",
+        "manifest.json",
+        "source.pdf",
     }:
         return path.name
-    if (path.parent.parent == paper / "runs" and
-            re.fullmatch(r"[a-f0-9]{32}", path.parent.name) and
-            path.name in {"00-selected.json", "01-download-started.json"}):
+    if (
+        path.parent.parent == paper / "runs"
+        and re.fullmatch(r"[a-f0-9]{32}", path.parent.name)
+        and path.name in {"00-selected.json", "01-download-started.json"}
+    ):
         return path.name
     return None
 
@@ -1449,6 +1616,8 @@ def _pin_initializing_paper(value, custody, row, paper):
     # is exempted. Exact whole identity/MD5 is required before provider use.
     if not os.path.lexists(paper):
         return
+    from millefeuille.domain.ordinary_continue import _native_entries as entries
+
     _producer_directory(paper)
     for path, status in entries(paper):
         actual = paper / path
@@ -1483,11 +1652,11 @@ def _publishing_parallel(value, custody, entered, key, path):
     n.require(key in entered and not native_metadata_active())
     n.require(key not in custody.metadata_pending)
     if key in custody.retired:
-        with _publishing_final_only(value,custody,entered,key,path):
+        with _publishing_final_only(value, custody, entered, key, path):
             yield
         return
     if key in custody.frozen:
-        with _publishing_readmission(value,custody,entered,key,path):
+        with _publishing_readmission(value, custody, entered, key, path):
             yield
         return
     kind = _producer_path_kind(paper, path)
@@ -1509,13 +1678,22 @@ def _publishing_parallel(value, custody, entered, key, path):
     actor_ref = ref(actor_path)
     name = key + "-source-producer-" + n.sha(str(path).encode())[:24] + ".json"
     marker = Path(value["events"]) / name
-    journal = {"schema": "millefeuille-native-source-producer-transition/v1",
-               "state": "REGISTERED_NOT_REPLAYABLE",
-               "kind": kind, "path": str(path), "item_key": key,
-               "intent": facts["intent"], "selection": facts["selection"],
-               "epoch": facts["epoch"], "stage": "intake", "row": row,
-               "effect_proof": facts["proof"], "ownership": facts["ownership"],
-               "actor": actor_ref, "execution_source_pins": facts["source_pins"]}
+    journal = {
+        "schema": "millefeuille-native-source-producer-transition/v1",
+        "state": "REGISTERED_NOT_REPLAYABLE",
+        "kind": kind,
+        "path": str(path),
+        "item_key": key,
+        "intent": facts["intent"],
+        "selection": facts["selection"],
+        "epoch": facts["epoch"],
+        "stage": "intake",
+        "row": row,
+        "effect_proof": facts["proof"],
+        "ownership": facts["ownership"],
+        "actor": actor_ref,
+        "execution_source_pins": facts["source_pins"],
+    }
     # Include durable marker creation/registration in fail-closed handling.
     # A partial pre-yield marker is held, never silently retried or deleted.
     try:
@@ -1546,8 +1724,12 @@ def _publishing_parallel(value, custody, entered, key, path):
             n.require(re.fullmatch(r"[a-f0-9]{32}", reservation["run_id"]))
             for directory in (paper, paper / "runs", run):
                 additions[str(directory)] = directory_ref(directory)
-            for file in (paper / "reservation.json", run / "00-selected.json",
-                         run / "01-download-started.json", actor_path):
+            for file in (
+                paper / "reservation.json",
+                run / "00-selected.json",
+                run / "01-download-started.json",
+                actor_path,
+            ):
                 additions[str(file)] = ref(file)
             n.require(n.load(run / "01-download-started.json") == reservation)
         else:
@@ -1557,7 +1739,10 @@ def _publishing_parallel(value, custody, entered, key, path):
                 manifest = n.load(path)
                 n.require(manifest["item_key"] == key)
                 n.require(str(manifest["library_id"]) == config["library_id"])
-                n.require(manifest["source"]["sha256"] == custody[key][str(paper / "source.pdf")]["sha256"])
+                n.require(
+                    manifest["source"]["sha256"]
+                    == custody[key][str(paper / "source.pdf")]["sha256"]
+                )
             if kind == "01-download-started.json":
                 n.require(n.load(path) == n.load(paper / "reservation.json"))
         # Metadata recheck and committed-reference registration are the only
@@ -1567,7 +1752,9 @@ def _publishing_parallel(value, custody, entered, key, path):
             n.require(custody.producers.get(key, {}).get(str(path)) == transition)
             for item, record in additions.items():
                 if record.get("kind") != "directory":
-                    n.require(attributes(n.safe_path(item).lstat()) == record["custody"])
+                    n.require(
+                        attributes(n.safe_path(item).lstat()) == record["custody"]
+                    )
                 else:
                     n.require(directory_ref(item) == record)
                 if item in custody[key]:
@@ -1589,36 +1776,60 @@ def _retirement_intent_auth(intent_ref, transition, transition_value, *, phase):
         verify_retirement_intent_successor,
     )
 
-    n.require(verify_retirement_intent_successor.__module__ ==
-              "millefeuille.domain.parallel_stage_receipts")
+    n.require(
+        verify_retirement_intent_successor.__module__
+        == "millefeuille.domain.parallel_stage_receipts"
+    )
     n.require(phase in {"before-unlink", "authorized-absence"})
     pin(transition)
     pin(intent_ref)
     authenticated = verify_retirement_intent_successor(
-        intent_ref["path"], intent_ref["sha256"],
-        transition["path"], transition["sha256"], phase=phase,
+        intent_ref["path"],
+        intent_ref["sha256"],
+        transition["path"],
+        transition["sha256"],
+        phase=phase,
     )
-    n.require(authenticated["schema"] == "millefeuille-native-retirement-intent-successor/v1")
+    n.require(
+        authenticated["schema"] == "millefeuille-native-retirement-intent-successor/v1"
+    )
     n.require(authenticated["producer_authenticated"] is True)
-    n.require(authenticated["intent_ref"] == {
-        k: intent_ref[k] for k in ("path", "sha256")})
-    n.require(authenticated["transition_ref"] == {
-        k: transition[k] for k in ("path", "sha256")})
+    n.require(
+        authenticated["intent_ref"] == {k: intent_ref[k] for k in ("path", "sha256")}
+    )
+    n.require(
+        authenticated["transition_ref"]
+        == {k: transition[k] for k in ("path", "sha256")}
+    )
     n.require(authenticated["item_key"] == transition_value["item_key"])
     n.require(authenticated["run_dir"] == transition_value["run_dir"])
-    n.require(authenticated["execution_source_pins"] == transition_value["execution_source_pins"])
+    n.require(
+        authenticated["execution_source_pins"]
+        == transition_value["execution_source_pins"]
+    )
     canonical = authenticated["canonical_successor_ref"]
     n.require(canonical["path"] not in {intent_ref["path"], transition["path"]})
     n.require(n.sha(n.read_bytes(canonical["path"])) == canonical["sha256"])
     receipt = n.load(canonical["path"])
-    n.require(receipt["schema"] == "millefeuille-native-preunlink-retirement-successor/v1")
-    for name in ("intent_ref", "transition_ref", "item_key", "run_dir",
-                 "successor_witness_sha256", "execution_source_pins"):
+    n.require(
+        receipt["schema"] == "millefeuille-native-preunlink-retirement-successor/v1"
+    )
+    for name in (
+        "intent_ref",
+        "transition_ref",
+        "item_key",
+        "run_dir",
+        "successor_witness_sha256",
+        "execution_source_pins",
+    ):
         n.require(receipt[name] == authenticated[name])
     intent = n.load(intent_ref["path"])
     witness = intent["successor_witness"]
-    n.require(authenticated["successor_witness_sha256"] ==
-              intent["successor_witness_sha256"] == n.digest(witness))
+    n.require(
+        authenticated["successor_witness_sha256"]
+        == intent["successor_witness_sha256"]
+        == n.digest(witness)
+    )
     n.require(receipt["canonical_chain_sha256"] == n.digest(witness["chain"]))
     # The fixed native reader authenticates actual canonical producer lineage,
     # result, original refs and independent readback. Selfhash is integrity only.
@@ -1646,23 +1857,33 @@ def _publishing_retirement_intent(value, custody, entered, key, path):
         n.require(transition_value["effect_proof"] == facts["proof"])
         n.require(transition_value["ownership"] == facts["ownership"])
         authenticated = _retirement_intent_auth(
-            intent_ref, transition, transition_value, phase="before-unlink")
+            intent_ref, transition, transition_value, phase="before-unlink"
+        )
         canonical_ref = ref(authenticated["canonical_successor_ref"]["path"])
-        n.require(canonical_ref["sha256"] == authenticated["canonical_successor_ref"]["sha256"])
+        n.require(
+            canonical_ref["sha256"]
+            == authenticated["canonical_successor_ref"]["sha256"]
+        )
         marker = Path(value["events"]) / (key + "-retirement07-successor.json")
         n.require(not os.path.lexists(marker))
-        sealed = {"schema": "millefeuille-native-committed-retirement07/v1",
-                  "item_key": key, "run_dir": facts["run"],
-                  "transition": transition, "intent": intent_ref,
-                  "canonical_successor": canonical_ref,
-                  "authenticated": authenticated}
+        sealed = {
+            "schema": "millefeuille-native-committed-retirement07/v1",
+            "item_key": key,
+            "run_dir": facts["run"],
+            "transition": transition,
+            "intent": intent_ref,
+            "canonical_successor": canonical_ref,
+            "authenticated": authenticated,
+        }
         n.save_new(marker, sealed)
         reference = ref(marker)
         with custody.lock:
             n.require(not custody.failed and custody.retirements.get(key) == transition)
             n.require(key not in custody.retirement_intents)
             for record in (intent_ref, canonical_ref, reference):
-                n.require(attributes(n.safe_path(record["path"]).lstat()) == record["custody"])
+                n.require(
+                    attributes(n.safe_path(record["path"]).lstat()) == record["custody"]
+                )
                 if record["path"] in custody[key]:
                     n.require(custody[key][record["path"]] == record)
             custody.retirement_intents[key] = reference
@@ -1682,14 +1903,20 @@ def _authorized_retirement_intent(custody, key, transition, transition_value):
     n.require(sealed["schema"] == "millefeuille-native-committed-retirement07/v1")
     n.require(sealed["transition"] == transition and sealed["item_key"] == key)
     n.require(sealed["run_dir"] == transition_value["run_dir"])
-    n.require(sealed["intent"]["path"] == str(Path(sealed["run_dir"]) / "07-retention-intent.json"))
+    n.require(
+        sealed["intent"]["path"]
+        == str(Path(sealed["run_dir"]) / "07-retention-intent.json")
+    )
     pin(sealed["intent"])
     pin(sealed["canonical_successor"])
     authenticated = _retirement_intent_auth(
-        sealed["intent"], transition, transition_value, phase="authorized-absence")
+        sealed["intent"], transition, transition_value, phase="authorized-absence"
+    )
     n.require(authenticated == sealed["authenticated"])
-    n.require(authenticated["canonical_successor_ref"] == {
-        k: sealed["canonical_successor"][k] for k in ("path", "sha256")})
+    n.require(
+        authenticated["canonical_successor_ref"]
+        == {k: sealed["canonical_successor"][k] for k in ("path", "sha256")}
+    )
     return n.load(sealed["intent"]["path"])
 
 
@@ -1697,7 +1924,9 @@ def _require_retirement_publication_hook(facts):
     """Fail before destructive body unless exact native save07 is hooked."""
     descriptor = facts.get("retention07_hook")
     n.require(type(descriptor) is dict)
-    n.require(descriptor.get("schema") == "millefeuille-native-preunlink-publication-hook/v1")
+    n.require(
+        descriptor.get("schema") == "millefeuille-native-preunlink-publication-hook/v1"
+    )
     legacy_path = "millefeuille/domain/standalone_retention.py"
     epoch_path = "millefeuille/domain/parallel_native_stages.py"
     module_path = descriptor.get("source_path")
@@ -1705,16 +1934,22 @@ def _require_retirement_publication_hook(facts):
     # These are existing facts authenticated by the fixed native reader, not
     # a caller selector. A native epoch actor cannot claim an unused legacy
     # function's hook. The reader must also bind the actual live effect.
-    if (facts.get("schema") == "millefeuille-native-item-effect-scope/v1" and
-            facts.get("producer_authenticated") is True and
-            facts.get("stage") == "retention" and facts.get("epoch")):
+    if (
+        facts.get("schema") == "millefeuille-native-item-effect-scope/v1"
+        and facts.get("producer_authenticated") is True
+        and facts.get("stage") == "retention"
+        and facts.get("epoch")
+    ):
         n.require(module_path == epoch_path)
     n.require(descriptor.get("source_sha256") == facts["source_pins"][module_path])
     if module_path == legacy_path:
         from millefeuille.domain import standalone_retention as selected_module
 
         effect = selected_module.retain
-        effect_module, effect_name = "millefeuille.domain.standalone_retention", "retain"
+        effect_module, effect_name = (
+            "millefeuille.domain.standalone_retention",
+            "retain",
+        )
     else:
         from millefeuille.domain import parallel_native_stages as selected_module
 
@@ -1728,15 +1963,27 @@ def _require_retirement_publication_hook(facts):
     raw = n.read_bytes(origin)
     n.require(n.sha(raw) == descriptor["source_sha256"])
     tree = ast.parse(raw)
-    aliases = {alias.asname or alias.name for node in ast.walk(tree)
-               if isinstance(node, ast.ImportFrom) and node.module ==
-               "millefeuille.domain.deferred_execution"
-               for alias in node.names if alias.name == "publishing"}
-    retain = next(node for node in tree.body
-                  if isinstance(node, ast.FunctionDef) and node.name == effect_name)
+    aliases = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "millefeuille.domain.deferred_execution"
+        for alias in node.names
+        if alias.name == "publishing"
+    }
+    retain = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == effect_name
+    )
     n.require(retain.lineno == effect.__code__.co_firstlineno)
-    unlinks = [node.lineno for node in ast.walk(retain) if isinstance(node, ast.Call)
-               and isinstance(node.func, ast.Attribute) and node.func.attr == "unlink"]
+    unlinks = [
+        node.lineno
+        for node in ast.walk(retain)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "unlink"
+    ]
     n.require(bool(unlinks))
     covered = []
     for node in ast.walk(retain):
@@ -1744,17 +1991,34 @@ def _require_retirement_publication_hook(facts):
             continue
         for item in node.items:
             call = item.context_expr
-            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and
-                    call.func.id in aliases and len(call.args) == 1 and
-                    isinstance(call.args[0], ast.Name) and call.args[0].id == "intent_path"):
-                covered.extend(child for child in ast.walk(node) if
-                    isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and
-                    child.func.id == "save_new" and child.args and
-                    isinstance(child.args[0], ast.Name) and child.args[0].id == "intent_path")
-    all_saves = [node for node in ast.walk(retain) if isinstance(node, ast.Call) and
-                 isinstance(node.func, ast.Name) and node.func.id == "save_new" and
-                 node.args and isinstance(node.args[0], ast.Name) and
-                 node.args[0].id == "intent_path"]
+            if (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id in aliases
+                and len(call.args) == 1
+                and isinstance(call.args[0], ast.Name)
+                and call.args[0].id == "intent_path"
+            ):
+                covered.extend(
+                    child
+                    for child in ast.walk(node)
+                    if isinstance(child, ast.Call)
+                    and isinstance(child.func, ast.Name)
+                    and child.func.id == "save_new"
+                    and child.args
+                    and isinstance(child.args[0], ast.Name)
+                    and child.args[0].id == "intent_path"
+                )
+    all_saves = [
+        node
+        for node in ast.walk(retain)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "save_new"
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "intent_path"
+    ]
     n.require(len(all_saves) == 1 and covered == all_saves)
 
 
@@ -1765,179 +2029,295 @@ def publishing_retirement_intent(value, custody, entered, key, path):
     with _publishing_retirement_intent(value, custody, entered, key, path):
         yield
 
+
 # R4 native metadata bootstrap is distinct from any item/provider capability.
 from contextvars import ContextVar
-_METADATA_ACTIVE = ContextVar('native_custody_metadata_active', default=False)
+
+_METADATA_ACTIVE = ContextVar("native_custody_metadata_active", default=False)
+
 
 def native_metadata_active():
     return _METADATA_ACTIVE.get()
 
+
 def _pair(reference):
     n.require(type(reference) is dict)
-    return {k: reference[k] for k in ('path', 'sha256')}
+    return {k: reference[k] for k in ("path", "sha256")}
+
 
 def _fixed_reference(reference):
     pair = _pair(reference)
-    path = n.safe_path(pair['path'])
-    n.require(str(path) == pair['path'])
-    n.require(re.fullmatch('[0-9a-f]{64}', pair['sha256']) is not None)
-    n.require(n.sha(n.read_bytes(path)) == pair['sha256'])
+    path = n.safe_path(pair["path"])
+    n.require(str(path) == pair["path"])
+    n.require(re.fullmatch("[0-9a-f]{64}", pair["sha256"]) is not None)
+    n.require(n.sha(n.read_bytes(path)) == pair["sha256"])
     return pair
 
+
 def _native_retention_owner(proof):
-    from millefeuille.domain.parallel_stage_receipts import verify_native_epoch_retention_owner
-    n.require(verify_native_epoch_retention_owner.__module__ ==
-              'millefeuille.domain.parallel_stage_receipts')
+    from millefeuille.domain.parallel_stage_receipts import (
+        verify_native_epoch_retention_owner,
+    )
+
+    n.require(
+        verify_native_epoch_retention_owner.__module__
+        == "millefeuille.domain.parallel_stage_receipts"
+    )
     proof = _fixed_reference(proof)
-    facts = verify_native_epoch_retention_owner(proof['path'], proof['sha256'])
-    n.require(facts['schema'] == 'millefeuille-native-epoch-retention-owner/v1')
-    n.require(facts['producer_authenticated'] is True)
-    binding = n.load(_fixed_reference(facts['native_binding'])['path'])
-    n.require(binding['item_key'] == facts['item_key'] and binding['run_dir'] == facts['run_dir'])
+    facts = verify_native_epoch_retention_owner(proof["path"], proof["sha256"])
+    n.require(facts["schema"] == "millefeuille-native-epoch-retention-owner/v1")
+    n.require(facts["producer_authenticated"] is True)
+    binding = n.load(_fixed_reference(facts["native_binding"])["path"])
+    n.require(
+        binding["item_key"] == facts["item_key"]
+        and binding["run_dir"] == facts["run_dir"]
+    )
     from millefeuille.domain.standalone_retention import _pdf_paths
-    n.require(set(facts['deletion_set']) == {str(p) for p in _pdf_paths(Path(facts['run_dir']))})
-    n.require(len(facts['deletion_set']) == 2 and len(facts['canonical_refs']) >= 5)
-    for record in facts['canonical_refs']:
+
+    n.require(
+        set(facts["deletion_set"])
+        == {str(p) for p in _pdf_paths(Path(facts["run_dir"]))}
+    )
+    n.require(len(facts["deletion_set"]) == 2 and len(facts["canonical_refs"]) >= 5)
+    for record in facts["canonical_refs"]:
         _fixed_reference(record)
     # First canonical reference is the genuine native independent-readback predecessor.
-    previous = n.load(facts['canonical_refs'][0]['path'])
-    n.require(previous['stage'] == 'readback' and previous['next_stage'] == 'retain')
-    n.require(previous['binding'] == facts['native_binding'])
+    previous = n.load(facts["canonical_refs"][0]["path"])
+    n.require(previous["stage"] == "readback" and previous["next_stage"] == "retain")
+    n.require(previous["binding"] == facts["native_binding"])
     return copy.deepcopy(facts)
 
+
 def _pin_preserved_retired(record):
-    n.require(record['kind'] == 'retired-pdf')
-    original = record['original']
-    n.require({k:v for k,v in record.items() if k not in
-               {'kind','original','run_dir','retirement_refs'}} == original)
-    run = n.safe_path(record['run_dir'])
+    n.require(record["kind"] == "retired-pdf")
+    original = record["original"]
+    n.require(
+        {
+            k: v
+            for k, v in record.items()
+            if k not in {"kind", "original", "run_dir", "retirement_refs"}
+        }
+        == original
+    )
+    run = n.safe_path(record["run_dir"])
     from millefeuille.domain.standalone_retention import _pdf_paths
+
     paths = {str(p) for p in _pdf_paths(run)}
-    n.require(record['path'] in paths and len(paths) == 2)
-    n.require([r['path'] for r in record['retirement_refs']] ==
-              [str(run / x) for x in ('07-retention-intent.json','08-retention-completed.json')])
-    for r in record['retirement_refs']:
+    n.require(record["path"] in paths and len(paths) == 2)
+    n.require(
+        [r["path"] for r in record["retirement_refs"]]
+        == [
+            str(run / x)
+            for x in ("07-retention-intent.json", "08-retention-completed.json")
+        ]
+    )
+    for r in record["retirement_refs"]:
         pin(r)
-    intent, done = (n.load(r['path']) for r in record['retirement_refs'])
-    n.require(done['status'] == 'no-local-pdf')
-    n.require(done['intent_sha256'] == record['retirement_refs'][0]['sha256'])
-    n.require(done['binding_sha256'] == n.digest(intent['binding']))
-    n.require(done['cloud_readback'] == intent['cloud_readback'])
-    n.require(set(intent['files']) == paths)
-    n.require(all(str(v) == original['custody'][k] for k,v in intent['files'][record['path']].items()))
-    n.require(original['sha256'] == intent['binding']['source']['sha256'])
-    n.require(original['custody']['size'] == str(intent['binding']['source']['byte_size']))
-    n.require(original['custody']['nlink'] == '1' and all(not os.path.lexists(p) for p in paths))
+    intent, done = (n.load(r["path"]) for r in record["retirement_refs"])
+    n.require(done["status"] == "no-local-pdf")
+    n.require(done["intent_sha256"] == record["retirement_refs"][0]["sha256"])
+    n.require(done["binding_sha256"] == n.digest(intent["binding"]))
+    n.require(done["cloud_readback"] == intent["cloud_readback"])
+    n.require(set(intent["files"]) == paths)
+    n.require(
+        all(
+            str(v) == original["custody"][k]
+            for k, v in intent["files"][record["path"]].items()
+        )
+    )
+    n.require(original["sha256"] == intent["binding"]["source"]["sha256"])
+    n.require(
+        original["custody"]["size"] == str(intent["binding"]["source"]["byte_size"])
+    )
+    n.require(
+        original["custody"]["nlink"] == "1"
+        and all(not os.path.lexists(p) for p in paths)
+    )
+
 
 def _pin_native_retired(record):
-    from millefeuille.domain.parallel_stage_receipts import verify_native_epoch_completed_retention
-    n.require(verify_native_epoch_completed_retention.__module__ ==
-              'millefeuille.domain.parallel_stage_receipts')
-    n.require(record['kind'] == 'retired-native-pdf')
-    original = record['original']
-    n.require({k:v for k,v in record.items() if k not in
-               {'kind','original','run_dir','retirement_refs','native_binding','deletion_set'}} == original)
-    binding = verify_native_epoch_completed_retention(record['run_dir'])
-    n.require(binding['native_binding'] == record['native_binding'])
-    n.require(original['sha256'] == binding['source']['sha256'])
-    n.require(original['custody']['size'] == str(binding['source']['byte_size']))
-    n.require(original['custody']['nlink'] == '1')
-    run = Path(record['run_dir'])
-    n.require([r['path'] for r in record['retirement_refs']] ==
-              [str(run / x) for x in ('07-retention-intent.json','08-retention-completed.json')])
-    for r in record['retirement_refs']:
+    from millefeuille.domain.parallel_stage_receipts import (
+        verify_native_epoch_completed_retention,
+    )
+
+    n.require(
+        verify_native_epoch_completed_retention.__module__
+        == "millefeuille.domain.parallel_stage_receipts"
+    )
+    n.require(record["kind"] == "retired-native-pdf")
+    original = record["original"]
+    n.require(
+        {
+            k: v
+            for k, v in record.items()
+            if k
+            not in {
+                "kind",
+                "original",
+                "run_dir",
+                "retirement_refs",
+                "native_binding",
+                "deletion_set",
+            }
+        }
+        == original
+    )
+    binding = verify_native_epoch_completed_retention(record["run_dir"])
+    n.require(binding["native_binding"] == record["native_binding"])
+    n.require(original["sha256"] == binding["source"]["sha256"])
+    n.require(original["custody"]["size"] == str(binding["source"]["byte_size"]))
+    n.require(original["custody"]["nlink"] == "1")
+    run = Path(record["run_dir"])
+    n.require(
+        [r["path"] for r in record["retirement_refs"]]
+        == [
+            str(run / x)
+            for x in ("07-retention-intent.json", "08-retention-completed.json")
+        ]
+    )
+    for r in record["retirement_refs"]:
         pin(r)
-    intent = n.load(run / '07-retention-intent.json')
-    n.require(set(intent['files']) == set(record['deletion_set']) and record['path'] in record['deletion_set'])
-    n.require(all(str(v) == original['custody'][k] for k,v in intent['files'][record['path']].items()))
-    n.require(all(not os.path.lexists(p) for p in record['deletion_set']))
+    intent = n.load(run / "07-retention-intent.json")
+    n.require(
+        set(intent["files"]) == set(record["deletion_set"])
+        and record["path"] in record["deletion_set"]
+    )
+    n.require(
+        all(
+            str(v) == original["custody"][k]
+            for k, v in intent["files"][record["path"]].items()
+        )
+    )
+    n.require(all(not os.path.lexists(p) for p in record["deletion_set"]))
+
 
 def _historical_adoption(value, custody, key):
-    adopted = value.get('reservation_continuations', {}).get(key)
+    adopted = value.get("reservation_continuations", {}).get(key)
     n.require(adopted is not None)
-    for record in (*adopted['files'].values(), *adopted['directories'].values()):
-        expected = custody.get(key, {}).get(record['path'])
+    for record in (*adopted["files"].values(), *adopted["directories"].values()):
+        expected = custody.get(key, {}).get(record["path"])
         if expected != record:
             n.require(key in custody.readmissions and expected is not None)
-            n.require(expected.get('kind') in {'retiring-pdf','retired-native-pdf'})
-            n.require(expected['original'] == record and expected['run_dir'] == adopted['run'])
-            _pin_owned(custody,key,expected)
+            n.require(expected.get("kind") in {"retiring-pdf", "retired-native-pdf"})
+            n.require(
+                expected["original"] == record and expected["run_dir"] == adopted["run"]
+            )
+            _pin_owned(custody, key, expected)
             continue
-        if record.get('kind') == 'retired-pdf' and (key in custody.completed_anchors or key in custody.inert_metadata):
+        if record.get("kind") == "retired-pdf" and (
+            key in custody.completed_anchors or key in custody.inert_metadata
+        ):
             _pin_preserved_retired(record)
         else:
             pin(record)
-    pin(adopted['previous_start']); pin(adopted['previous_end'])
-    if 'passive_checkpoint' in adopted:
-        checkpoint = adopted['passive_checkpoint']
-        n.require(checkpoint['effects_allowed'] is False)
-        for role in ('result','intent','selection'):
+    pin(adopted["previous_start"])
+    pin(adopted["previous_end"])
+    if "passive_checkpoint" in adopted:
+        checkpoint = adopted["passive_checkpoint"]
+        n.require(checkpoint["effects_allowed"] is False)
+        for role in ("result", "intent", "selection"):
             _fixed_reference(checkpoint[role])
-        n.require(checkpoint['item']['item_key'] == key)
-        if checkpoint['hold'] is not None:
-            pin(checkpoint['hold'])
+        n.require(checkpoint["item"]["item_key"] == key)
+        if checkpoint["hold"] is not None:
+            pin(checkpoint["hold"])
     return adopted
+
 
 def _readmission_access(custody, key, path=None):
     from millefeuille.domain.parallel_item_scope import require_current
-    from millefeuille.domain.parallel_stage_receipts import verify_pdf_readmission_adjudication
+    from millefeuille.domain.parallel_stage_receipts import (
+        verify_pdf_readmission_adjudication,
+    )
+
     n.require(not native_metadata_active() and key in custody.readmissions)
     n.require(key not in custody.metadata_pending and not custody.failed)
     record = custody.readmissions[key]
-    admission = record['admission']
-    n.require(verify_pdf_readmission_adjudication(admission['path'], admission['sha256']) is True)
+    admission = record["admission"]
+    n.require(
+        verify_pdf_readmission_adjudication(admission["path"], admission["sha256"])
+        is True
+    )
     facts = dict(require_current(path))
-    n.require(facts['item_key'] == key and facts['paper'] == record['paper'])
+    n.require(facts["item_key"] == key and facts["paper"] == record["paper"])
     # Native reader binds all stages to this actual admission. Source read may
     # still use original paper PDF, but producer mutations are suffix-only.
     if path is not None:
-        actual = n.safe_path(path); root = Path(record['stage_root'])
+        actual = n.safe_path(path)
+        root = Path(record["stage_root"])
         n.require(actual == root or actual.is_relative_to(root))
-    proof = n.load(facts['proof']['path'])
-    refs = facts.get('pdf_readmission')
+    proof = n.load(facts["proof"]["path"])
+    refs = facts.get("pdf_readmission")
     if refs is None:
         # Non-intake final stage binding must descend from this suffix.
-        binding = n.load(proof['binding']['path'])
-        n.require(Path(binding['root']).is_relative_to(Path(record['stage_root'])))
+        binding = n.load(proof["binding"]["path"])
+        n.require(Path(binding["root"]).is_relative_to(Path(record["stage_root"])))
     else:
-        n.require(refs['admission'] == admission and refs['stage_root'] == record['stage_root'])
+        n.require(
+            refs["admission"] == admission
+            and refs["stage_root"] == record["stage_root"]
+        )
     return facts
+
 
 def _final_only_access(value, custody, key, path=None):
     from millefeuille.domain.parallel_item_scope import require_current
-    from millefeuille.domain.parallel_stage_receipts import verify_native_epoch_final_pass
+    from millefeuille.domain.parallel_stage_receipts import (
+        verify_native_epoch_final_pass,
+    )
+
     n.require(not native_metadata_active() and key not in custody.metadata_pending)
-    n.require(key in custody.retired and key not in custody.frozen and not custody.failed)
+    n.require(
+        key in custody.retired and key not in custody.frozen and not custody.failed
+    )
     facts = dict(require_current(path))
-    proof = facts['proof']
-    n.require(verify_native_epoch_final_pass.__module__ == 'millefeuille.domain.parallel_stage_receipts')
-    final = verify_native_epoch_final_pass(proof['path'], proof['sha256'])
-    n.require(final['schema'] == 'millefeuille-native-completed-science-final-pass/v1')
-    n.require(final['producer_authenticated'] is True and final['item_key'] == key == facts['item_key'])
-    n.require(final['science_replay'] is False and final['original_pdf_retirement_unchanged'] is True)
-    checkpoint = value['reservation_continuations'][key]['final_checkpoint']
-    n.require(checkpoint['mode'] == 'completed-preserved')
-    n.require(final['completed_checkpoint'] == checkpoint == custody.completed_anchors[key])
-    n.require(final['original_science'] == checkpoint['science_receipt'])
-    n.require(final['stage'] in {'classify_reconciled','review','correction','publish','readback'})
-    n.require(type(final['revision']) is int and final['revision'] in (0,1))
-    n.require(final['revision'] == facts['revision'])
-    n.require(final['allowed_roles'] == facts['allowed_roles'])
-    roles = {'classify_reconciled': {'classification'}, 'review': {'review'},
-             'correction': {'science'}, 'publish': {'note','taxonomy-tag','readback'},
-             'readback': {'readback'}}
+    proof = facts["proof"]
+    n.require(
+        verify_native_epoch_final_pass.__module__
+        == "millefeuille.domain.parallel_stage_receipts"
+    )
+    final = verify_native_epoch_final_pass(proof["path"], proof["sha256"])
+    n.require(final["schema"] == "millefeuille-native-completed-science-final-pass/v1")
+    n.require(
+        final["producer_authenticated"] is True
+        and final["item_key"] == key == facts["item_key"]
+    )
+    n.require(
+        final["science_replay"] is False
+        and final["original_pdf_retirement_unchanged"] is True
+    )
+    checkpoint = value["reservation_continuations"][key]["final_checkpoint"]
+    n.require(checkpoint["mode"] == "completed-preserved")
+    n.require(
+        final["completed_checkpoint"] == checkpoint == custody.completed_anchors[key]
+    )
+    n.require(final["original_science"] == checkpoint["science_receipt"])
+    n.require(
+        final["stage"]
+        in {"classify_reconciled", "review", "correction", "publish", "readback"}
+    )
+    n.require(type(final["revision"]) is int and final["revision"] in (0, 1))
+    n.require(final["revision"] == facts["revision"])
+    n.require(final["allowed_roles"] == facts["allowed_roles"])
+    roles = {
+        "classify_reconciled": {"classification"},
+        "review": {"review"},
+        "correction": {"science"},
+        "publish": {"note", "taxonomy-tag", "readback"},
+        "readback": {"readback"},
+    }
     # 'science' here is a native final correction ONLY, never original OCR/analysis.
-    n.require(set(final['allowed_roles']) == roles[final['stage']])
-    binding = n.load(_fixed_reference(final['native_binding'])['path'])
-    root = n.safe_path(final['new_stage_root'])
-    n.require(binding['root'] == str(root) and binding['item_key'] == key)
-    run = n.safe_path(binding['run_dir'])
-    n.require(root == run / 'parallel-native' / n.digest(binding['recipe']))
-    n.require(facts['run'] == str(run))
+    n.require(set(final["allowed_roles"]) == roles[final["stage"]])
+    binding = n.load(_fixed_reference(final["native_binding"])["path"])
+    root = n.safe_path(final["new_stage_root"])
+    n.require(binding["root"] == str(root) and binding["item_key"] == key)
+    run = n.safe_path(binding["run_dir"])
+    n.require(root == run / "parallel-native" / n.digest(binding["recipe"]))
+    n.require(facts["run"] == str(run))
     if path is not None:
         actual = n.safe_path(path)
         n.require(actual == root or actual.is_relative_to(root))
     return final
+
 
 @contextmanager
 def _publishing_final_only(value, custody, entered, key, path):
@@ -1946,6 +2326,7 @@ def _publishing_final_only(value, custody, entered, key, path):
     with _publishing_suffix(value, custody, entered, key, path):
         yield
 
+
 @contextmanager
 def _publishing_readmission(value, custody, entered, key, path):
     n.require(key in entered)
@@ -1953,12 +2334,15 @@ def _publishing_readmission(value, custody, entered, key, path):
     with _publishing_suffix(value, custody, entered, key, path):
         yield
 
+
 @contextmanager
 def _publishing_suffix(value, custody, entered, key, path):
     path = n.safe_path(path)
     n.require(not os.path.lexists(path))
-    n.require(path.suffix != '.pdf' and path.name not in
-              {'07-retention-intent.json','08-retention-completed.json'})
+    n.require(
+        path.suffix != ".pdf"
+        and path.name not in {"07-retention-intent.json", "08-retention-completed.json"}
+    )
     validate(value, custody, key, entered)
     try:
         yield
@@ -1966,128 +2350,197 @@ def _publishing_suffix(value, custody, entered, key, path):
         with custody.lock:
             n.require(not custody.failed and key not in custody.metadata_pending)
             records = custody.metadata_committed.setdefault(key, {})
-            n.require(str(path) not in records and str(path) not in custody.get(key, {}))
-            if record.get('kind') != 'directory':
-                n.require(attributes(path.lstat()) == record['custody'])
+            n.require(
+                str(path) not in records and str(path) not in custody.get(key, {})
+            )
+            if record.get("kind") != "directory":
+                n.require(attributes(path.lstat()) == record["custody"])
             records[str(path)] = record
     except BaseException:
         with custody.lock:
             custody.failed.add(key)
         raise
 
+
 def _metadata_facts(value, custody, entered, key, facts):
     from millefeuille.domain.deferred_final import source_pins
-    n.require(type(facts) is dict and facts['schema'] == 'millefeuille-native-metadata-transaction/v1')
-    n.require(facts['producer_authenticated'] is True and facts['metadata_only'] is True)
-    n.require(facts['allowed_roles'] == [] and key == facts['item_key'] and key in entered)
-    n.require(facts['kind'] in {'bind','seed','claim','epoch-task','admission'})
-    n.require(re.fullmatch('[0-9a-f]{64}', facts['transaction_id']) is not None)
-    config = value['config']
-    n.require(facts['intent'] == config['invocation_intent'] and facts['selection'] == config['selection_ref'])
-    n.require(facts['source_pins'] == source_pins())
-    guard = n.load(_fixed_reference(facts['guard'])['path'])
+
+    n.require(
+        type(facts) is dict
+        and facts["schema"] == "millefeuille-native-metadata-transaction/v1"
+    )
+    n.require(
+        facts["producer_authenticated"] is True and facts["metadata_only"] is True
+    )
+    n.require(
+        facts["allowed_roles"] == [] and key == facts["item_key"] and key in entered
+    )
+    n.require(facts["kind"] in {"bind", "seed", "claim", "epoch-task", "admission"})
+    n.require(re.fullmatch("[0-9a-f]{64}", facts["transaction_id"]) is not None)
+    config = value["config"]
+    n.require(
+        facts["intent"] == config["invocation_intent"]
+        and facts["selection"] == config["selection_ref"]
+    )
+    n.require(facts["source_pins"] == source_pins())
+    guard = n.load(_fixed_reference(facts["guard"])["path"])
     n.require(guard == value)
-    n.require(facts['guard']['path'] == str(Path(value['events']).parent / 'retained-guard.json'))
-    current = _fixed_reference(facts['current_invocation'])
-    n.require(Path(current['path']).parent == Path(value['events']).parent)
-    _fixed_reference(facts['intent']); _fixed_reference(facts['selection'])
-    keys = [row['item_key'] for row in value['rows']]
+    n.require(
+        facts["guard"]["path"]
+        == str(Path(value["events"]).parent / "retained-guard.json")
+    )
+    current = _fixed_reference(facts["current_invocation"])
+    n.require(Path(current["path"]).parent == Path(value["events"]).parent)
+    _fixed_reference(facts["intent"])
+    _fixed_reference(facts["selection"])
+    keys = [row["item_key"] for row in value["rows"]]
     n.require(len(keys) == len(set(keys)) and key in keys)
-    selected = n.load(facts['selection']['path'])
-    n.require(selected['candidates'] == value['rows'])
-    n.require(set(n.load(facts['intent']['path'])['keys']) == set(keys))
-    paper = Path(config['output_dir']) / ('user-' + config['library_id'] + '-' + key)
-    n.require(facts['paper'] == str(paper))
+    selected = n.load(facts["selection"]["path"])
+    n.require(selected["candidates"] == value["rows"])
+    n.require(set(n.load(facts["intent"]["path"])["keys"]) == set(keys))
+    paper = Path(config["output_dir"]) / ("user-" + config["library_id"] + "-" + key)
+    n.require(facts["paper"] == str(paper))
     applied = custody.readmissions.get(key)
     if applied is not None:
         # Registry entry is installed only by genuine native adjudication, not
         # by a caller-supplied admission_reference or a writable proof flag.
-        from millefeuille.domain.parallel_stage_receipts import verify_pdf_readmission_adjudication
-        n.require(verify_pdf_readmission_adjudication.__module__ ==
-                  'millefeuille.domain.parallel_stage_receipts')
-        admission = _fixed_reference(applied['admission'])
-        n.require(facts.get('admission_reference') == admission)
-        n.require(verify_pdf_readmission_adjudication(admission['path'], admission['sha256']) is True)
-        started = n.load(admission['path'])
-        adjudication = n.load(_fixed_reference(started['adjudication'])['path'])
-        n.require(adjudication['stage_root'] == applied['stage_root'])
-        n.require(admission['path'] == str(Path(applied['stage_root']) / 'ADMISSION-STARTED.json'))
-        n.require(adjudication['original_run'] == facts['run'])
-        n.require(adjudication['current_invocation'] == facts['current_invocation'])
-        n.require(adjudication['execution_source_pins'] == facts['source_pins'])
-        n.require(applied['paper'] == str(paper))
+        from millefeuille.domain.parallel_stage_receipts import (
+            verify_pdf_readmission_adjudication,
+        )
+
+        n.require(
+            verify_pdf_readmission_adjudication.__module__
+            == "millefeuille.domain.parallel_stage_receipts"
+        )
+        admission = _fixed_reference(applied["admission"])
+        n.require(facts.get("admission_reference") == admission)
+        n.require(
+            verify_pdf_readmission_adjudication(admission["path"], admission["sha256"])
+            is True
+        )
+        started = n.load(admission["path"])
+        adjudication = n.load(_fixed_reference(started["adjudication"])["path"])
+        n.require(adjudication["stage_root"] == applied["stage_root"])
+        n.require(
+            admission["path"]
+            == str(Path(applied["stage_root"]) / "ADMISSION-STARTED.json")
+        )
+        n.require(adjudication["original_run"] == facts["run"])
+        n.require(adjudication["current_invocation"] == facts["current_invocation"])
+        n.require(adjudication["execution_source_pins"] == facts["source_pins"])
+        n.require(applied["paper"] == str(paper))
     root = None
-    if facts['run'] is not None:
-        run = n.safe_path(facts['run'])
-        n.require(run.parent == paper / 'runs')
-        n.require(run == paper / 'runs' / n.load(paper / 'reservation.json')['run_id'])
-        root = n.safe_path(facts['stage_root'])
-        if facts['kind'] == 'admission':
+    if facts["run"] is not None:
+        run = n.safe_path(facts["run"])
+        n.require(run.parent == paper / "runs")
+        n.require(run == paper / "runs" / n.load(paper / "reservation.json")["run_id"])
+        root = n.safe_path(facts["stage_root"])
+        if facts["kind"] == "admission":
             if applied is not None:
-                n.require(str(root) == applied['stage_root'])
-            n.require(root.parent == run / 'document-readmissions')
-            n.require(re.fullmatch('[0-9a-f]{64}',root.name) is not None)
+                n.require(str(root) == applied["stage_root"])
+            n.require(root.parent == run / "document-readmissions")
+            n.require(re.fullmatch("[0-9a-f]{64}", root.name) is not None)
         else:
-            recipe = _fixed_reference(facts['recipe_ref'])
-            recipe_value = n.load(recipe['path'])
-            n.require(recipe_value['current_invocation'] == facts['current_invocation'])
-            n.require(recipe_value['original_intent'] == facts['intent'] and recipe_value['selection'] == facts['selection'])
-            base = (Path(custody.readmissions[key]['stage_root']) / 'final'
-                    if key in custody.readmissions else run)
-            n.require(root == base / 'parallel-native' / n.digest(recipe))
+            recipe = _fixed_reference(facts["recipe_ref"])
+            recipe_value = n.load(recipe["path"])
+            n.require(recipe_value["current_invocation"] == facts["current_invocation"])
+            n.require(
+                recipe_value["original_intent"] == facts["intent"]
+                and recipe_value["selection"] == facts["selection"]
+            )
+            base = (
+                Path(custody.readmissions[key]["stage_root"]) / "final"
+                if key in custody.readmissions
+                else run
+            )
+            n.require(root == base / "parallel-native" / n.digest(recipe))
     else:
-        n.require(facts['kind'] in {'claim','admission','seed'} and facts['stage_root'] is None)
-        if facts['kind'] == 'seed':
+        n.require(
+            facts["kind"] in {"claim", "admission", "seed"}
+            and facts["stage_root"] is None
+        )
+        if facts["kind"] == "seed":
             # Only the actual coordinator's immutable initial intake seed. No
             # arbitrary pre-intake seed paths, paper mkdir or provider grant.
-            recipe = _fixed_reference(facts['recipe_ref'])
-            recipe_value = n.load(recipe['path'])
-            n.require(recipe_value['current_invocation'] == facts['current_invocation'])
-            n.require(recipe_value['original_intent'] == facts['intent'])
-            n.require(recipe_value['selection'] == facts['selection'])
-            n.require(recipe_value['execution_source_pins'] == facts['source_pins'])
-            n.require(facts['new_paths'] == [{
-                'path': str(Path(value['events']) / (key + '-intake-seed.json')),
-                'kind': 'json'}])
-    paths = facts['new_paths']
+            recipe = _fixed_reference(facts["recipe_ref"])
+            recipe_value = n.load(recipe["path"])
+            n.require(recipe_value["current_invocation"] == facts["current_invocation"])
+            n.require(recipe_value["original_intent"] == facts["intent"])
+            n.require(recipe_value["selection"] == facts["selection"])
+            n.require(recipe_value["execution_source_pins"] == facts["source_pins"])
+            n.require(
+                facts["new_paths"]
+                == [
+                    {
+                        "path": str(
+                            Path(value["events"]) / (key + "-intake-seed.json")
+                        ),
+                        "kind": "json",
+                    }
+                ]
+            )
+    paths = facts["new_paths"]
     n.require(type(paths) is list and 0 < len(paths) <= 128)
-    n.require(len({p['path'] for p in paths}) == len(paths))
-    events = Path(value['events'])
+    n.require(len({p["path"] for p in paths}) == len(paths))
+    events = Path(value["events"])
     for spec in paths:
-        n.require(set(spec) == {'path','kind'} and spec['kind'] in {'directory','json','lock'})
-        path = n.safe_path(spec['path'])
-        n.require(str(path) == spec['path'])
-        event = (path.parent == events and path.name.startswith(key + '-') or
-                 path == events / (key + '-native-metadata') or
-                 path.is_relative_to(events / (key + '-native-metadata')))
+        n.require(
+            set(spec) == {"path", "kind"}
+            and spec["kind"] in {"directory", "json", "lock"}
+        )
+        path = n.safe_path(spec["path"])
+        n.require(str(path) == spec["path"])
+        event = (
+            path.parent == events
+            and path.name.startswith(key + "-")
+            or path == events / (key + "-native-metadata")
+            or path.is_relative_to(events / (key + "-native-metadata"))
+        )
         in_root = root is not None and (path == root or path.is_relative_to(root))
         # A missing exact parent may be created once, not an arbitrary sibling.
-        parent = root is not None and path == root.parent and spec['kind'] == 'directory'
-        if applied is not None and root is not None and spec['kind'] == 'directory':
+        parent = (
+            root is not None and path == root.parent and spec["kind"] == "directory"
+        )
+        if applied is not None and root is not None and spec["kind"] == "directory":
             # Only this literal additional missing final directory. The hashed
             # root equality above still binds recipe and registered admission.
-            final = Path(applied['stage_root']) / 'final'
-            parent = parent or (path == root.parent.parent == final and
-                                root.parent == final / 'parallel-native')
-        barrier = (facts['kind'] == 'admission' and spec['kind'] == 'json' and
-                   path == events.parent / 'native-pdf-admission-open.json')
+            final = Path(applied["stage_root"]) / "final"
+            parent = parent or (
+                path == root.parent.parent == final
+                and root.parent == final / "parallel-native"
+            )
+        barrier = (
+            facts["kind"] == "admission"
+            and spec["kind"] == "json"
+            and path == events.parent / "native-pdf-admission-open.json"
+        )
         n.require(event or in_root or parent or barrier)
-        if spec['kind'] == 'json': n.require(path.suffix == '.json')
-        elif spec['kind'] == 'lock': n.require(path.suffix == '.lock')
-        else: n.require(path.suffix not in {'.pdf','.json','.lock'})
+        if spec["kind"] == "json":
+            n.require(path.suffix == ".json")
+        elif spec["kind"] == "lock":
+            n.require(path.suffix == ".lock")
+        else:
+            n.require(path.suffix not in {".pdf", ".json", ".lock"})
     return root
 
+
 def _check_metadata_progress(pending):
-    for spec in pending['facts']['new_paths']:
-        path = n.safe_path(spec['path'])
+    for spec in pending["facts"]["new_paths"]:
+        path = n.safe_path(spec["path"])
         if not os.path.lexists(path):
             continue
         s = path.lstat()
         n.require(not path.is_symlink() and s.st_uid == os.getuid())
-        if spec['kind'] == 'directory': n.require(stat.S_ISDIR(s.st_mode))
+        if spec["kind"] == "directory":
+            n.require(stat.S_ISDIR(s.st_mode))
         else:
             n.require(stat.S_ISREG(s.st_mode) and s.st_nlink == 1)
-            n.require(s.st_size == 0 if spec['kind'] == 'lock' else s.st_size <= 8*1024*1024)
+            n.require(
+                s.st_size == 0
+                if spec["kind"] == "lock"
+                else s.st_size <= 8 * 1024 * 1024
+            )
+
 
 @contextmanager
 def native_metadata_transaction(value, custody, entered, key, authority):
@@ -2097,129 +2550,222 @@ def native_metadata_transaction(value, custody, entered, key, authority):
     writes and verification run outside it. No item capability may be used
     until the opaque transaction commits. Failed partials remain held.
     """
-    n.require(type(authority) not in (dict,list,tuple,str,bytes,int,float,bool,type(None)))
-    from millefeuille.domain.parallel_stage_receipts import verify_native_metadata_authority
-    n.require(verify_native_metadata_authority.__module__ == 'millefeuille.domain.parallel_stage_receipts')
+    n.require(
+        type(authority)
+        not in (dict, list, tuple, str, bytes, int, float, bool, type(None))
+    )
+    from millefeuille.domain.parallel_stage_receipts import (
+        verify_native_metadata_authority,
+    )
+
+    n.require(
+        verify_native_metadata_authority.__module__
+        == "millefeuille.domain.parallel_stage_receipts"
+    )
     n.require(custody.parallel and not native_metadata_active())
-    before = copy.deepcopy(verify_native_metadata_authority(authority, phase='before'))
-    n.require('outputs' not in before)
-    _metadata_facts(value,custody,entered,key,before)
-    validate(value,custody,key,entered)
-    adopted = value.get('reservation_continuations',{}).get(key,{})
-    checkpoint = adopted.get('final_checkpoint')
+    before = copy.deepcopy(verify_native_metadata_authority(authority, phase="before"))
+    n.require("outputs" not in before)
+    _metadata_facts(value, custody, entered, key, before)
+    validate(value, custody, key, entered)
+    adopted = value.get("reservation_continuations", {}).get(key, {})
+    checkpoint = adopted.get("final_checkpoint")
     if key in custody.retired:
-        from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
-        n.require(checkpoint is not None and checkpoint['mode'] == 'completed-preserved')
-        n.require(before.get('completed_checkpoint') == checkpoint)
+        from millefeuille.domain.ordinary_mixed_resume import (
+            verify_completed_checkpoint,
+        )
+
+        n.require(
+            checkpoint is not None and checkpoint["mode"] == "completed-preserved"
+        )
+        n.require(before.get("completed_checkpoint") == checkpoint)
         # Verify canonical historical completion BEFORE first suffix writes.
         if key not in custody.completed_anchors:
             verify_completed_checkpoint(checkpoint)
     if key in custody.frozen:
-        old = adopted['passive_checkpoint']['item']
-        n.require(old['status'] == 'ineligible-before-provider' and old.get('outcome') != 'UNKNOWN')
+        old = adopted["passive_checkpoint"]["item"]
+        n.require(
+            old["status"] == "ineligible-before-provider"
+            and old.get("outcome") != "UNKNOWN"
+        )
         if key not in custody.readmissions:
-            n.require(before['kind'] == 'admission')
+            n.require(before["kind"] == "admission")
         else:
             # _metadata_facts has independently authenticated this exact live
             # registry admission, source and suffix using the fixed reader.
-            n.require(before['kind'] in {'seed','bind','claim','epoch-task','admission'})
-            n.require(_fixed_reference(before['admission_reference']) ==
-                      _pair(custody.readmissions[key]['admission']))
-    for spec in before['new_paths']:
-        n.require(not os.path.lexists(spec['path']))
+            n.require(
+                before["kind"] in {"seed", "bind", "claim", "epoch-task", "admission"}
+            )
+            n.require(
+                _fixed_reference(before["admission_reference"])
+                == _pair(custody.readmissions[key]["admission"])
+            )
+    for spec in before["new_paths"]:
+        n.require(not os.path.lexists(spec["path"]))
     with custody.lock:
         n.require(not custody.failed and key not in custody.metadata_pending)
-        n.require(before['transaction_id'] not in custody.metadata_used)
-        reserved = {p['path'] for pending in custody.metadata_pending.values() for p in pending['facts']['new_paths']}
-        n.require(not reserved.intersection(p['path'] for p in before['new_paths']))
-        custody.metadata_used.add(before['transaction_id'])
-        custody.metadata_pending[key] = {'facts':before}
-        if key in custody.retired: custody.completed_anchors[key] = copy.deepcopy(checkpoint)
-        if before['kind'] == 'admission':
+        n.require(before["transaction_id"] not in custody.metadata_used)
+        reserved = {
+            p["path"]
+            for pending in custody.metadata_pending.values()
+            for p in pending["facts"]["new_paths"]
+        }
+        n.require(not reserved.intersection(p["path"] for p in before["new_paths"]))
+        custody.metadata_used.add(before["transaction_id"])
+        custody.metadata_pending[key] = {"facts": before}
+        if key in custody.retired:
+            custody.completed_anchors[key] = copy.deepcopy(checkpoint)
+        if before["kind"] == "admission":
             custody.admission_bootstraps[key] = copy.deepcopy(before)
     token = _METADATA_ACTIVE.set(True)
     try:
         yield
-        after = copy.deepcopy(verify_native_metadata_authority(authority,phase='after'))
-        outputs = after.pop('outputs')
+        after = copy.deepcopy(
+            verify_native_metadata_authority(authority, phase="after")
+        )
+        outputs = after.pop("outputs")
         n.require(after == before)
-        _metadata_facts(value,custody,entered,key,after)
-        n.require(type(outputs) is list and len(outputs) == len(before['new_paths']))
-        n.require(len({x['path'] for x in outputs}) == len(outputs))
-        specs = {x['path']:x['kind'] for x in before['new_paths']}
-        n.require({x['path']:x['kind'] for x in outputs} == specs)
-        _check_metadata_progress({'facts':before})
+        _metadata_facts(value, custody, entered, key, after)
+        n.require(type(outputs) is list and len(outputs) == len(before["new_paths"]))
+        n.require(len({x["path"] for x in outputs}) == len(outputs))
+        specs = {x["path"]: x["kind"] for x in before["new_paths"]}
+        n.require({x["path"]: x["kind"] for x in outputs} == specs)
+        _check_metadata_progress({"facts": before})
         declared = set(specs)
-        for spec in before['new_paths']:
-            if spec['kind'] == 'directory':
-                with os.scandir(spec['path']) as entries:
+        for spec in before["new_paths"]:
+            if spec["kind"] == "directory":
+                with os.scandir(spec["path"]) as entries:
                     children = list(entries)
                 n.require(len(children) <= 128)
                 n.require(all(entry.path in declared for entry in children))
         additions = {}
         for output in outputs:
-            path = n.safe_path(output['path'])
-            if output['kind'] == 'directory':
-                n.require(set(output) == {'path','kind'})
+            path = n.safe_path(output["path"])
+            if output["kind"] == "directory":
+                n.require(set(output) == {"path", "kind"})
                 additions[str(path)] = directory_ref(path)
             else:
-                n.require(set(output) == {'path','kind','sha256'})
-                record = ref(path); n.require(record['sha256'] == output['sha256'])
-                if output['kind'] == 'json':
-                    payload = n.load(path); n.require(type(payload) is dict and type(payload.get('schema')) is str)
+                n.require(set(output) == {"path", "kind", "sha256"})
+                record = ref(path)
+                n.require(record["sha256"] == output["sha256"])
+                if output["kind"] == "json":
+                    payload = n.load(path)
+                    n.require(
+                        type(payload) is dict and type(payload.get("schema")) is str
+                    )
                 additions[str(path)] = record
         with custody.lock:
-            n.require(not custody.failed and custody.metadata_pending[key]['facts'] == before)
-            records = custody.metadata_committed.setdefault(key,{})
-            for path,record in additions.items():
-                n.require(path not in records and path not in custody.get(key,{}))
-                if record.get('kind') == 'directory': n.require(directory_ref(path) == record)
-                else: n.require(attributes(Path(path).lstat()) == record['custody'])
+            n.require(
+                not custody.failed and custody.metadata_pending[key]["facts"] == before
+            )
+            records = custody.metadata_committed.setdefault(key, {})
+            for path, record in additions.items():
+                n.require(path not in records and path not in custody.get(key, {}))
+                if record.get("kind") == "directory":
+                    n.require(directory_ref(path) == record)
+                else:
+                    n.require(attributes(Path(path).lstat()) == record["custody"])
             records.update(additions)
             del custody.metadata_pending[key]
     except BaseException:
-        with custody.lock: custody.failed.add(key)
+        with custody.lock:
+            custody.failed.add(key)
         raise
     finally:
         _METADATA_ACTIVE.reset(token)
 
-def register_native_pdf_readmission(value,custody,entered,key,context_reference,admission_reference):
+
+def register_native_pdf_readmission(
+    value, custody, entered, key, context_reference, admission_reference
+):
     """Register a genuine newly adjudicated suffix; never unfreeze history."""
-    from millefeuille.domain.parallel_stage_receipts import verify_pdf_readmission_context, verify_pdf_readmission_adjudication
+    from millefeuille.domain.parallel_stage_receipts import (
+        verify_pdf_readmission_context,
+        verify_pdf_readmission_adjudication,
+    )
     from millefeuille.domain.deferred_final import source_pins
+
     n.require(custody.parallel and key in entered and key in custody.frozen)
     n.require(not native_metadata_active() and key not in custody.metadata_pending)
-    for reader in (verify_pdf_readmission_context,verify_pdf_readmission_adjudication):
-        n.require(reader.__module__ == 'millefeuille.domain.parallel_stage_receipts')
+    for reader in (verify_pdf_readmission_context, verify_pdf_readmission_adjudication):
+        n.require(reader.__module__ == "millefeuille.domain.parallel_stage_receipts")
     context_reference = _fixed_reference(context_reference)
     admission_reference = _fixed_reference(admission_reference)
-    facts = verify_pdf_readmission_context(context_reference['path'],context_reference['sha256'])
-    n.require(facts['schema'] == 'millefeuille-native-pdf-readmission-context/v1')
-    n.require(facts['producer_authenticated'] is True and facts['native_root_and_taxonomy_locks_held'] is True)
-    n.require(facts['prior_unknown_effects'] == 'NONE' and facts['final_epoch_state'] == 'ADMISSION_OPEN')
-    config = value['config']
-    n.require(facts['item_key'] == key and facts['intent'] == config['invocation_intent'])
-    n.require(facts['selection'] == config['selection_ref'] and facts['execution_source_pins'] == source_pins())
-    n.require(facts['output_root'] == config['output_dir'])
-    n.require(verify_pdf_readmission_adjudication(admission_reference['path'],admission_reference['sha256']) is True)
-    adopted = _historical_adoption(value,custody,key)
-    old = adopted['passive_checkpoint']['item']
-    n.require(old['status'] == 'ineligible-before-provider' and old.get('outcome') != 'UNKNOWN')
-    root = n.safe_path(facts['stage_root'])
-    n.require(root == Path(adopted['run']) / 'document-readmissions' / facts['admission_identity'])
-    n.require(re.fullmatch('[0-9a-f]{64}',root.name) is not None)
-    n.require(admission_reference['path'] == str(root / 'ADMISSION-STARTED.json'))
-    started = n.load(admission_reference['path']); adjudication = n.load(_fixed_reference(started['adjudication'])['path'])
-    n.require(adjudication['context'] == context_reference and adjudication['old_refusal'] == old['document_failure'])
-    n.require(adjudication['original_run'] == adopted['run'])
+    facts = verify_pdf_readmission_context(
+        context_reference["path"], context_reference["sha256"]
+    )
+    n.require(facts["schema"] == "millefeuille-native-pdf-readmission-context/v1")
+    n.require(
+        facts["producer_authenticated"] is True
+        and facts["native_root_and_taxonomy_locks_held"] is True
+    )
+    n.require(
+        facts["prior_unknown_effects"] == "NONE"
+        and facts["final_epoch_state"] == "ADMISSION_OPEN"
+    )
+    config = value["config"]
+    n.require(
+        facts["item_key"] == key and facts["intent"] == config["invocation_intent"]
+    )
+    n.require(
+        facts["selection"] == config["selection_ref"]
+        and facts["execution_source_pins"] == source_pins()
+    )
+    n.require(facts["output_root"] == config["output_dir"])
+    n.require(
+        verify_pdf_readmission_adjudication(
+            admission_reference["path"], admission_reference["sha256"]
+        )
+        is True
+    )
+    adopted = _historical_adoption(value, custody, key)
+    old = adopted["passive_checkpoint"]["item"]
+    n.require(
+        old["status"] == "ineligible-before-provider"
+        and old.get("outcome") != "UNKNOWN"
+    )
+    root = n.safe_path(facts["stage_root"])
+    n.require(
+        root
+        == Path(adopted["run"]) / "document-readmissions" / facts["admission_identity"]
+    )
+    n.require(re.fullmatch("[0-9a-f]{64}", root.name) is not None)
+    n.require(admission_reference["path"] == str(root / "ADMISSION-STARTED.json"))
+    started = n.load(admission_reference["path"])
+    adjudication = n.load(_fixed_reference(started["adjudication"])["path"])
+    n.require(
+        adjudication["context"] == context_reference
+        and adjudication["old_refusal"] == old["document_failure"]
+    )
+    n.require(adjudication["original_run"] == adopted["run"])
     # Every bootstrap write was already committed by an opaque native transaction.
-    records = custody.metadata_committed.get(key,{})
-    for reference in (context_reference,admission_reference,started['adjudication']):
-        n.require(reference['path'] in records and _pair(records[reference['path']]) == _pair(reference))
-    n.require(not any((root/x).exists() for x in ('02-ocr-started.json','05-analysis-completed.json','07-retention-intent.json')))
-    record = {'context':context_reference,'admission':admission_reference,'stage_root':str(root),'paper':adopted['paper']}
+    records = custody.metadata_committed.get(key, {})
+    for reference in (context_reference, admission_reference, started["adjudication"]):
+        n.require(
+            reference["path"] in records
+            and _pair(records[reference["path"]]) == _pair(reference)
+        )
+    n.require(
+        not any(
+            (root / x).exists()
+            for x in (
+                "02-ocr-started.json",
+                "05-analysis-completed.json",
+                "07-retention-intent.json",
+            )
+        )
+    )
+    record = {
+        "context": context_reference,
+        "admission": admission_reference,
+        "stage_root": str(root),
+        "paper": adopted["paper"],
+    }
     with custody.lock:
-        n.require(not custody.failed and key not in custody.readmissions and key not in custody.retired)
+        n.require(
+            not custody.failed
+            and key not in custody.readmissions
+            and key not in custody.retired
+        )
         custody.readmissions[key] = record
     # Frozen/passive/old checkpoint and original custody are deliberately intact.
     return copy.deepcopy(record)

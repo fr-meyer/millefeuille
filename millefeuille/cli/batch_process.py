@@ -26,39 +26,167 @@ def add_batch_options(parser):
     # Console dispatch owns this data-only lifetime; these declarations expose
     # the supported options in process help, not a second data-binding route.
     protected = parser.add_mutually_exclusive_group()
-    protected.add_argument('--protected-recovery-source', type=Path,
-        help='Complete private immutable historically qualified source archive; native extracts exact adapter data without executing it')
-    protected.add_argument('--protected-recovery-input', type=Path,
-        help='Owner-private descriptor exported by native recovery-input extract; re-authenticated against its original archive')
-    parser.add_argument('--recover-stopped-launch', type=Path,
-        help='Existing immutable legacy launch receipt for a closed nested first-binding cut; native derives custody/source inputs, never executes launcher')
-    parser.add_argument('--recover-source', type=Path, action='append', default=[],
-        help='Complete immutable historical source archive (repeatable); exact native recipe pins select it')
-    parser.add_argument('--recovery-plan-dir', type=Path,
-        help='Existing outside-output directory for native auto-generated recovery plans; required for direct live recovery without --pre-effect-reconciliation')
-    parser.add_argument('--resume-pre-handoff-denial', type=Path, help='Exact versioned denial-only original-launch/F3 two-file prefix input; never execution authority')
-    parser.add_argument('--resume-pre-handoff-denial-sha256', help='Exact SHA256 of the immutable denial descriptor')
-    parser.add_argument('--resume-metadata-only', action='store_true', help='Explicit closed first-binding-only interrupted handoff; never automatic stage retry')
-    parser.add_argument('--resume-metadata-guard-sha256')
-    parser.add_argument('--resume-metadata-record-sha256')
-    parser.add_argument('--resume-metadata-recipe-sha256')
-    parser.add_argument('--resume-metadata-source', type=Path, help='Complete immutable interrupted metadata producer source')
-    parser.add_argument('--resume-metadata-custody-input', type=Path, help='Exact physical custody constraints only, never observer dispatch authority')
-    parser.add_argument('--resume-metadata-custody-sha256')
-    parser.add_argument('--resume-recipe-before-metadata', action='store_true', help='Exact 05bc pre-producer guard-shape boundary with fixed13e6/C0ef/C219 ancestry; never general retry')
-    parser.add_argument('--resume-recipe-guard-sha256', help='Exact current recipe-boundary guard SHA256')
-    parser.add_argument('--resume-recipe-record-sha256', help='Exact current recipe-boundary record SHA256')
-    parser.add_argument('--resume-recipe-sha256', help='Exact current immutable recipe SHA256')
-    parser.add_argument('--resume-recipe-source', type=Path, help='Frozen complete failed recipe-only source package')
-    parser.add_argument('--resume-bootstrap-before-metadata', action='store_true', help='Native exact interrupted handoff before recipe/executor only; never arbitrary retry')
-    parser.add_argument('--resume-bootstrap-guard-sha256', help='Exact actual interrupted retained-guard SHA256')
-    parser.add_argument('--resume-bootstrap-record-sha256', help='Exact actual interrupted mixed-wave record SHA256')
-    parser.add_argument('--resume-bootstrap-source', type=Path, help='Frozen exact failed bootstrap source, distinct from historical science producer root')
-    parser.add_argument('--resume-plan', type=Path, help='Write a read-only mixed-wave recovery plan outside output, without live credentials/effects')
-    parser.add_argument('--resume-source-sha256', help='Explicit SHA256 of current package source map for this same-intent successor')
-    parser.add_argument('--resume-producer-source', type=Path, help='Frozen source root authenticating original science producer hashes (read-only)')
-    parser.add_argument('--resume-baseline-input', type=Path, help='Exact owner-approved prospective baseline; not historical CAS proof')
-    parser.add_argument('--resume-baseline-sha256', help='Exact SHA256 of explicit prospective baseline input')
+    protected.add_argument(
+        "--protected-recovery-source",
+        type=Path,
+        help=(
+            "Complete private immutable historically qualified source a"
+            "rchive; native extracts exact adapter data without executi"
+            "ng it"
+        ),
+    )
+    protected.add_argument(
+        "--protected-recovery-input",
+        type=Path,
+        help=(
+            "Owner-private descriptor exported by native recovery-input"
+            " extract; re-authenticated against its original archive"
+        ),
+    )
+    parser.add_argument(
+        "--recover-stopped-launch",
+        type=Path,
+        help=(
+            "Existing immutable legacy launch receipt for a closed nest"
+            "ed first-binding cut; native derives custody/source inputs"
+            ", never executes launcher"
+        ),
+    )
+    parser.add_argument(
+        "--recover-source",
+        type=Path,
+        action="append",
+        default=[],
+        help=(
+            "Complete immutable historical source archive (repeatable);"
+            " exact native recipe pins select it"
+        ),
+    )
+    parser.add_argument(
+        "--recovery-plan-dir",
+        type=Path,
+        help=(
+            "Existing outside-output directory for native auto-generate"
+            "d recovery plans; required for direct live recovery withou"
+            "t --pre-effect-reconciliation"
+        ),
+    )
+    parser.add_argument(
+        "--resume-pre-handoff-denial",
+        type=Path,
+        help=(
+            "Exact versioned denial-only original-launch/F3 two-file pr"
+            "efix input; never execution authority"
+        ),
+    )
+    parser.add_argument(
+        "--resume-pre-handoff-denial-sha256",
+        help="Exact SHA256 of the immutable denial descriptor",
+    )
+    parser.add_argument(
+        "--resume-metadata-only",
+        action="store_true",
+        help=(
+            "Explicit closed first-binding-only interrupted handoff; ne"
+            "ver automatic stage retry"
+        ),
+    )
+    parser.add_argument("--resume-metadata-guard-sha256")
+    parser.add_argument("--resume-metadata-record-sha256")
+    parser.add_argument("--resume-metadata-recipe-sha256")
+    parser.add_argument(
+        "--resume-metadata-source",
+        type=Path,
+        help="Complete immutable interrupted metadata producer source",
+    )
+    parser.add_argument(
+        "--resume-metadata-custody-input",
+        type=Path,
+        help=(
+            "Exact physical custody constraints only, never observer dispatch authority"
+        ),
+    )
+    parser.add_argument("--resume-metadata-custody-sha256")
+    parser.add_argument(
+        "--resume-recipe-before-metadata",
+        action="store_true",
+        help=(
+            "Exact 05bc pre-producer guard-shape boundary with fixed13e"
+            "6/C0ef/C219 ancestry; never general retry"
+        ),
+    )
+    parser.add_argument(
+        "--resume-recipe-guard-sha256",
+        help="Exact current recipe-boundary guard SHA256",
+    )
+    parser.add_argument(
+        "--resume-recipe-record-sha256",
+        help="Exact current recipe-boundary record SHA256",
+    )
+    parser.add_argument(
+        "--resume-recipe-sha256", help="Exact current immutable recipe SHA256"
+    )
+    parser.add_argument(
+        "--resume-recipe-source",
+        type=Path,
+        help="Frozen complete failed recipe-only source package",
+    )
+    parser.add_argument(
+        "--resume-bootstrap-before-metadata",
+        action="store_true",
+        help=(
+            "Native exact interrupted handoff before recipe/executor on"
+            "ly; never arbitrary retry"
+        ),
+    )
+    parser.add_argument(
+        "--resume-bootstrap-guard-sha256",
+        help="Exact actual interrupted retained-guard SHA256",
+    )
+    parser.add_argument(
+        "--resume-bootstrap-record-sha256",
+        help="Exact actual interrupted mixed-wave record SHA256",
+    )
+    parser.add_argument(
+        "--resume-bootstrap-source",
+        type=Path,
+        help=(
+            "Frozen exact failed bootstrap source, distinct from histor"
+            "ical science producer root"
+        ),
+    )
+    parser.add_argument(
+        "--resume-plan",
+        type=Path,
+        help=(
+            "Write a read-only mixed-wave recovery plan outside output,"
+            " without live credentials/effects"
+        ),
+    )
+    parser.add_argument(
+        "--resume-source-sha256",
+        help=(
+            "Explicit SHA256 of current package source map for this sam"
+            "e-intent successor"
+        ),
+    )
+    parser.add_argument(
+        "--resume-producer-source",
+        type=Path,
+        help=(
+            "Frozen source root authenticating original science produce"
+            "r hashes (read-only)"
+        ),
+    )
+    parser.add_argument(
+        "--resume-baseline-input",
+        type=Path,
+        help="Exact owner-approved prospective baseline; not historical CAS proof",
+    )
+    parser.add_argument(
+        "--resume-baseline-sha256",
+        help="Exact SHA256 of explicit prospective baseline input",
+    )
     parser.add_argument(
         "--continue-invocation",
         type=Path,
@@ -121,103 +249,257 @@ def terminal_readonly_plan_request(args):
     Shared by actual CLI normalization, native validation and dispatch. All
     old metadata-only rules still govern every request outside this shape.
     """
-    digest = getattr(args, 'resume_source_sha256', None)
-    flags = ('resume_metadata_only', 'resume_recipe_before_metadata',
-             'resume_bootstrap_before_metadata', 'legacy_analysis_only', 'defer_final')
+    digest = getattr(args, "resume_source_sha256", None)
+    flags = (
+        "resume_metadata_only",
+        "resume_recipe_before_metadata",
+        "resume_bootstrap_before_metadata",
+        "legacy_analysis_only",
+        "defer_final",
+    )
     forbidden = (
-        'pre_effect_reconciliation', 'resume_baseline_input', 'resume_baseline_sha256',
-        'resume_metadata_guard_sha256', 'resume_metadata_record_sha256',
-        'resume_metadata_recipe_sha256', 'resume_metadata_custody_input',
-        'resume_metadata_custody_sha256', 'resume_recipe_guard_sha256',
-        'resume_recipe_record_sha256', 'resume_recipe_sha256', 'resume_recipe_source',
-        'resume_bootstrap_guard_sha256', 'resume_bootstrap_record_sha256',
-        'resume_bootstrap_source')
+        "pre_effect_reconciliation",
+        "resume_baseline_input",
+        "resume_baseline_sha256",
+        "resume_metadata_guard_sha256",
+        "resume_metadata_record_sha256",
+        "resume_metadata_recipe_sha256",
+        "resume_metadata_custody_input",
+        "resume_metadata_custody_sha256",
+        "resume_recipe_guard_sha256",
+        "resume_recipe_record_sha256",
+        "resume_recipe_sha256",
+        "resume_recipe_source",
+        "resume_bootstrap_guard_sha256",
+        "resume_bootstrap_record_sha256",
+        "resume_bootstrap_source",
+    )
     return (
-        getattr(args, 'resume_plan', None) is not None and
-        bool(getattr(args, 'continue_invocation', None)) and
-        bool(getattr(args, 'resume_producer_source', None)) and
-        bool(getattr(args, 'resume_metadata_source', None)) and
-        getattr(args, 'live', None) is False and getattr(args, 'writeback', None) is False and
-        type(digest) is str and len(digest) == 64 and all(c in '0123456789abcdef' for c in digest) and
-        all(getattr(args, name, False) is False for name in flags) and
-        all(getattr(args, name, None) is None for name in forbidden))
+        getattr(args, "resume_plan", None) is not None
+        and bool(getattr(args, "continue_invocation", None))
+        and bool(getattr(args, "resume_producer_source", None))
+        and bool(getattr(args, "resume_metadata_source", None))
+        and getattr(args, "live", None) is False
+        and getattr(args, "writeback", None) is False
+        and type(digest) is str
+        and len(digest) == 64
+        and all(c in "0123456789abcdef" for c in digest)
+        and all(getattr(args, name, False) is False for name in flags)
+        and all(getattr(args, name, None) is None for name in forbidden)
+    )
 
 
 def pre_handoff_denial_request(args):
     """Pure shape; real native qualifier independently authenticates all data."""
-    path = getattr(args, 'resume_pre_handoff_denial', None)
-    digest = getattr(args, 'resume_pre_handoff_denial_sha256', None)
-    if path is None or not (type(digest) is str and len(digest) == 64 and
-                            all(c in '0123456789abcdef' for c in digest)):
+    path = getattr(args, "resume_pre_handoff_denial", None)
+    digest = getattr(args, "resume_pre_handoff_denial_sha256", None)
+    if path is None or not (
+        type(digest) is str
+        and len(digest) == 64
+        and all(c in "0123456789abcdef" for c in digest)
+    ):
         return False
-    forbidden = ('resume_metadata_guard_sha256','resume_metadata_record_sha256',
-        'resume_metadata_recipe_sha256','resume_metadata_custody_input','resume_metadata_custody_sha256',
-        'resume_recipe_guard_sha256','resume_recipe_record_sha256','resume_recipe_sha256','resume_recipe_source',
-        'resume_bootstrap_guard_sha256','resume_bootstrap_record_sha256','resume_bootstrap_source',
-        'resume_baseline_input','resume_baseline_sha256')
+    forbidden = (
+        "resume_metadata_guard_sha256",
+        "resume_metadata_record_sha256",
+        "resume_metadata_recipe_sha256",
+        "resume_metadata_custody_input",
+        "resume_metadata_custody_sha256",
+        "resume_recipe_guard_sha256",
+        "resume_recipe_record_sha256",
+        "resume_recipe_sha256",
+        "resume_recipe_source",
+        "resume_bootstrap_guard_sha256",
+        "resume_bootstrap_record_sha256",
+        "resume_bootstrap_source",
+        "resume_baseline_input",
+        "resume_baseline_sha256",
+    )
     if any(getattr(args, name, None) is not None for name in forbidden) or any(
-        getattr(args, name, False) is not False for name in
-        ('resume_metadata_only','resume_recipe_before_metadata','resume_bootstrap_before_metadata',
-         'legacy_analysis_only','defer_final')):
+        getattr(args, name, False) is not False
+        for name in (
+            "resume_metadata_only",
+            "resume_recipe_before_metadata",
+            "resume_bootstrap_before_metadata",
+            "legacy_analysis_only",
+            "defer_final",
+        )
+    ):
         return False
-    source = getattr(args, 'resume_source_sha256', None)
-    qualified = bool(getattr(args,'continue_invocation',None)) and bool(getattr(args,'resume_producer_source',None)) and type(source) is str and len(source)==64 and all(c in '0123456789abcdef' for c in source)
-    live = (getattr(args,'live',None) is True and getattr(args,'writeback',None) is True and
-            getattr(args,'resume_plan',None) is None and
-            getattr(args,'pre_effect_reconciliation',None) is not None and
-            getattr(args,'resume_metadata_source',None) is None)
+    source = getattr(args, "resume_source_sha256", None)
+    qualified = (
+        bool(getattr(args, "continue_invocation", None))
+        and bool(getattr(args, "resume_producer_source", None))
+        and type(source) is str
+        and len(source) == 64
+        and all(c in "0123456789abcdef" for c in source)
+    )
+    live = (
+        getattr(args, "live", None) is True
+        and getattr(args, "writeback", None) is True
+        and getattr(args, "resume_plan", None) is None
+        and getattr(args, "pre_effect_reconciliation", None) is not None
+        and getattr(args, "resume_metadata_source", None) is None
+    )
     return qualified and (terminal_readonly_plan_request(args) or live)
-
-
 
 
 def normalize_process_options(parser, args):
     """Validate parsed arguments before credential resolution or any I/O."""
-    native_recover = getattr(args, 'recover_stopped_launch', None) is not None
+    native_recover = getattr(args, "recover_stopped_launch", None) is not None
     if native_recover:
-        forbidden = ('resume_metadata_only','resume_metadata_source','resume_metadata_guard_sha256',
-            'resume_metadata_record_sha256','resume_metadata_recipe_sha256','resume_metadata_custody_input',
-            'resume_metadata_custody_sha256','resume_pre_handoff_denial','resume_pre_handoff_denial_sha256',
-            'resume_recipe_before_metadata','resume_recipe_guard_sha256','resume_recipe_record_sha256',
-            'resume_recipe_sha256','resume_recipe_source','resume_bootstrap_before_metadata',
-            'resume_bootstrap_guard_sha256','resume_bootstrap_record_sha256','resume_bootstrap_source',
-            'resume_source_sha256','resume_producer_source','resume_baseline_input','resume_baseline_sha256')
-        if not args.continue_invocation or any(getattr(args,name,None) for name in forbidden):
-            parser.error('--recover-stopped-launch needs the actual stopped --continue-invocation and forbids caller-generated recovery pins/descriptors or another recovery mode')
-        if args.resume_plan is None and not args.pre_effect_reconciliation and not args.recovery_plan_dir:
-            parser.error('direct stopped recovery needs --recovery-plan-dir (or an existing native --pre-effect-reconciliation plan)')
+        forbidden = (
+            "resume_metadata_only",
+            "resume_metadata_source",
+            "resume_metadata_guard_sha256",
+            "resume_metadata_record_sha256",
+            "resume_metadata_recipe_sha256",
+            "resume_metadata_custody_input",
+            "resume_metadata_custody_sha256",
+            "resume_pre_handoff_denial",
+            "resume_pre_handoff_denial_sha256",
+            "resume_recipe_before_metadata",
+            "resume_recipe_guard_sha256",
+            "resume_recipe_record_sha256",
+            "resume_recipe_sha256",
+            "resume_recipe_source",
+            "resume_bootstrap_before_metadata",
+            "resume_bootstrap_guard_sha256",
+            "resume_bootstrap_record_sha256",
+            "resume_bootstrap_source",
+            "resume_source_sha256",
+            "resume_producer_source",
+            "resume_baseline_input",
+            "resume_baseline_sha256",
+        )
+        if not args.continue_invocation or any(
+            getattr(args, name, None) for name in forbidden
+        ):
+            parser.error(
+                "--recover-stopped-launch needs the actual stopped --contin"
+                "ue-invocation and forbids caller-generated recovery pins/d"
+                "escriptors or another recovery mode"
+            )
+        if (
+            args.resume_plan is None
+            and not args.pre_effect_reconciliation
+            and not args.recovery_plan_dir
+        ):
+            parser.error(
+                "direct stopped recovery needs --recovery-plan-dir (or an e"
+                "xisting native --pre-effect-reconciliation plan)"
+            )
         if args.resume_plan is None and not (args.live and args.writeback):
-            parser.error('stopped recovery requires --resume-plan or --live --writeback')
-    elif getattr(args,'recover_source',None) or getattr(args,'recovery_plan_dir',None):
-        parser.error('--recover-source/--recovery-plan-dir require --recover-stopped-launch')
-    if any(getattr(args,name,None) is not None for name in ('resume_pre_handoff_denial','resume_pre_handoff_denial_sha256')) and not pre_handoff_denial_request(args):
-        parser.error('pre-handoff denial requires paired exact descriptor and strict terminal readonly or current plan-bound live shape')
+            parser.error(
+                "stopped recovery requires --resume-plan or --live --writeback"
+            )
+    elif getattr(args, "recover_source", None) or getattr(
+        args, "recovery_plan_dir", None
+    ):
+        parser.error(
+            "--recover-source/--recovery-plan-dir require --recover-stopped-launch"
+        )
+    if any(
+        getattr(args, name, None) is not None
+        for name in ("resume_pre_handoff_denial", "resume_pre_handoff_denial_sha256")
+    ) and not pre_handoff_denial_request(args):
+        parser.error(
+            "pre-handoff denial requires paired exact descriptor and st"
+            "rict terminal readonly or current plan-bound live shape"
+        )
     terminal_readonly = terminal_readonly_plan_request(args)
     metadata = args.resume_metadata_only
-    details = [args.resume_metadata_guard_sha256,args.resume_metadata_record_sha256,args.resume_metadata_recipe_sha256,args.resume_metadata_source]
-    if not terminal_readonly and (metadata or any(value is not None for value in details)):
+    details = [
+        args.resume_metadata_guard_sha256,
+        args.resume_metadata_record_sha256,
+        args.resume_metadata_recipe_sha256,
+        args.resume_metadata_source,
+    ]
+    if not terminal_readonly and (
+        metadata or any(value is not None for value in details)
+    ):
         import re
-        if not metadata or not args.continue_invocation or not args.resume_metadata_source or args.resume_recipe_before_metadata or args.resume_bootstrap_before_metadata or not all(re.fullmatch('[a-f0-9]{64}',value or '') for value in details[:3]):
-            parser.error('metadata-only requires exact current guard/record/recipe/full-source and excludes old recovery modes')
-        if args.resume_baseline_input is not None or args.resume_baseline_sha256 is not None:
-            parser.error('metadata-only never rewrites a consumed baseline')
-    if metadata or args.resume_metadata_custody_input is not None or args.resume_metadata_custody_sha256 is not None:
+
+        if (
+            not metadata
+            or not args.continue_invocation
+            or not args.resume_metadata_source
+            or args.resume_recipe_before_metadata
+            or args.resume_bootstrap_before_metadata
+            or not all(
+                re.fullmatch("[a-f0-9]{64}", value or "") for value in details[:3]
+            )
+        ):
+            parser.error(
+                "metadata-only requires exact current guard/record/recipe/f"
+                "ull-source and excludes old recovery modes"
+            )
+        if (
+            args.resume_baseline_input is not None
+            or args.resume_baseline_sha256 is not None
+        ):
+            parser.error("metadata-only never rewrites a consumed baseline")
+    if (
+        metadata
+        or args.resume_metadata_custody_input is not None
+        or args.resume_metadata_custody_sha256 is not None
+    ):
         import re
-        if not metadata or args.resume_metadata_custody_input is None or not re.fullmatch('[a-f0-9]{64}',args.resume_metadata_custody_sha256 or ''):
-            parser.error('metadata-only requires exact immutable custody constraints; observations grant no authority')
-    if args.resume_plan is not None:
-        if args.live or args.writeback or not args.continue_invocation or args.pre_effect_reconciliation:
-            parser.error('--resume-plan requires --continue-invocation without --live/--writeback/--pre-effect-reconciliation')
-    if not native_recover and (args.resume_plan is not None or args.resume_source_sha256 is not None or args.resume_producer_source is not None):
+
+        if (
+            not metadata
+            or args.resume_metadata_custody_input is None
+            or not re.fullmatch(
+                "[a-f0-9]{64}", args.resume_metadata_custody_sha256 or ""
+            )
+        ):
+            parser.error(
+                "metadata-only requires exact immutable custody constraints"
+                "; observations grant no authority"
+            )
+    if args.resume_plan is not None and (
+        args.live
+        or args.writeback
+        or (not args.continue_invocation)
+        or args.pre_effect_reconciliation
+    ):
+        parser.error(
+
+                '--resume-plan requires --continue-invocation without --live/--writ'
+                'eback/--pre-effect-reconciliation'
+
+        )
+    if not native_recover and (
+        args.resume_plan is not None
+        or args.resume_source_sha256 is not None
+        or args.resume_producer_source is not None
+    ):
         import re
-        if not args.continue_invocation or not args.resume_producer_source or not re.fullmatch('[a-f0-9]{64}', args.resume_source_sha256 or ''):
-            parser.error('mixed-wave recovery requires --continue-invocation, --resume-producer-source and exact --resume-source-sha256')
+
+        if (
+            not args.continue_invocation
+            or not args.resume_producer_source
+            or not re.fullmatch("[a-f0-9]{64}", args.resume_source_sha256 or "")
+        ):
+            parser.error(
+                "mixed-wave recovery requires --continue-invocation, --resu"
+                "me-producer-source and exact --resume-source-sha256"
+            )
     if (args.resume_baseline_input is None) != (args.resume_baseline_sha256 is None):
-        parser.error('prospective baseline requires exact input and SHA256')
+        parser.error("prospective baseline requires exact input and SHA256")
     if args.resume_baseline_input is not None:
         import re
-        if not args.continue_invocation or not args.resume_producer_source or not re.fullmatch('[a-f0-9]{64}', args.resume_baseline_sha256 or '') or not re.fullmatch('[a-f0-9]{64}', args.resume_source_sha256 or ''):
-            parser.error('prospective baseline requires explicit same-intent source qualification')
+
+        if (
+            not args.continue_invocation
+            or not args.resume_producer_source
+            or not re.fullmatch("[a-f0-9]{64}", args.resume_baseline_sha256 or "")
+            or not re.fullmatch("[a-f0-9]{64}", args.resume_source_sha256 or "")
+        ):
+            parser.error(
+                "prospective baseline requires explicit same-intent source "
+                "qualification"
+            )
     requested_wave = args.batch_size
     requested_workers = args.concurrency
     args.max_items = (

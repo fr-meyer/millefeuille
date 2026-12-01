@@ -5,6 +5,7 @@ already authenticated by ordinary_seeded_prefix_resume.SOURCE. No new hash or
 caller-provided identity can authorize a different generation or operation.
 The installed public package contains names/validators, not private records.
 """
+
 from contextlib import contextmanager
 import argparse
 import ast
@@ -16,15 +17,15 @@ from pathlib import Path
 import stat
 import threading
 
-SCHEMA = 'millefeuille-native-protected-recovery-input/v1'
+SCHEMA = "millefeuille-native-protected-recovery-input/v1"
 _SLOTS = {
-    'PREFIX_EXPECTED_FULL': ('ordinary_metadata_resume', 'PREFIX_EXPECTED_FULL'),
-    '_INHERITED_BASELINE': ('ordinary_mixed_resume', '_INHERITED_BASELINE'),
-    'FROZEN_ROOT': ('ordinary_pre_handoff_prefix', 'FROZEN_ROOT'),
-    'CURRENT_GUARD_CUSTODY': ('ordinary_recipe_resume', 'CURRENT_GUARD_CUSTODY'),
-    'SKIPPED_PAPER': ('retained_provenance', 'SKIPPED_PAPER'),
-    'SKIPPED_ORIGINALS': ('retained_provenance', 'SKIPPED_ORIGINALS'),
-    'R36_SUCCESSOR_POINTER': ('deferred_final', 'R36_SUCCESSOR_POINTER'),
+    "PREFIX_EXPECTED_FULL": ("ordinary_metadata_resume", "PREFIX_EXPECTED_FULL"),
+    "_INHERITED_BASELINE": ("ordinary_mixed_resume", "_INHERITED_BASELINE"),
+    "FROZEN_ROOT": ("ordinary_pre_handoff_prefix", "FROZEN_ROOT"),
+    "CURRENT_GUARD_CUSTODY": ("ordinary_recipe_resume", "CURRENT_GUARD_CUSTODY"),
+    "SKIPPED_PAPER": ("retained_provenance", "SKIPPED_PAPER"),
+    "SKIPPED_ORIGINALS": ("retained_provenance", "SKIPPED_ORIGINALS"),
+    "R36_SUCCESSOR_POINTER": ("deferred_final", "R36_SUCCESSOR_POINTER"),
 }
 _SEAL = object()
 _ACTIVE = None
@@ -44,7 +45,7 @@ def _require(value, code):
 
 
 def _canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
 def _digest(value):
@@ -52,15 +53,26 @@ def _digest(value):
 
 
 def _identity(status):
-    return tuple(getattr(status, key) for key in (
-        'st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_gid', 'st_nlink',
-        'st_size', 'st_mtime_ns', 'st_ctime_ns'))
+    return tuple(
+        getattr(status, key)
+        for key in (
+            "st_dev",
+            "st_ino",
+            "st_mode",
+            "st_uid",
+            "st_gid",
+            "st_nlink",
+            "st_size",
+            "st_mtime_ns",
+            "st_ctime_ns",
+        )
+    )
 
 
 def _path(value):
-    _require(type(value) in (str, Path) or isinstance(value, Path), 'invalid-path-type')
+    _require(type(value) in (str, Path) or isinstance(value, Path), "invalid-path-type")
     path = Path(value)
-    _require('..' not in path.parts, 'parent-traversal')
+    _require(".." not in path.parts, "parent-traversal")
     return Path(os.path.abspath(path))
 
 
@@ -68,11 +80,15 @@ def _open(path, *, directory=False):
     """Open every ancestor by fd; no symlink-following or access-time writes."""
     path = _path(path)
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NOATIME | os.O_CLOEXEC | os.O_NONBLOCK
-    fd = os.open('/', flags | os.O_DIRECTORY)
+    fd = os.open("/", flags | os.O_DIRECTORY)
     try:
         for index, part in enumerate(path.parts[1:]):
             last = index == len(path.parts) - 2
-            next_fd = os.open(part, flags | (os.O_DIRECTORY if directory or not last else 0), dir_fd=fd)
+            next_fd = os.open(
+                part,
+                flags | (os.O_DIRECTORY if directory or not last else 0),
+                dir_fd=fd,
+            )
             os.close(fd)
             fd = next_fd
         result, fd = fd, None
@@ -84,13 +100,19 @@ def _open(path, *, directory=False):
 
 def _read_fd(fd, *, private=False, limit=_MAX_BYTES):
     before = os.fstat(fd)
-    _require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and
-             before.st_uid in (0, os.geteuid()) and not before.st_mode & 0o022,
-             'unsafe-input-file')
+    _require(
+        stat.S_ISREG(before.st_mode)
+        and before.st_nlink == 1
+        and before.st_uid in (0, os.geteuid())
+        and not before.st_mode & 0o022,
+        "unsafe-input-file",
+    )
     if private:
-        _require(before.st_uid == os.geteuid() and not before.st_mode & 0o077,
-                 'descriptor-not-owner-private')
-    _require(0 <= before.st_size <= limit, 'input-size-bound')
+        _require(
+            before.st_uid == os.geteuid() and not before.st_mode & 0o077,
+            "descriptor-not-owner-private",
+        )
+    _require(0 <= before.st_size <= limit, "input-size-bound")
     chunks = []
     remaining = before.st_size + 1
     while remaining:
@@ -99,46 +121,68 @@ def _read_fd(fd, *, private=False, limit=_MAX_BYTES):
             break
         chunks.append(chunk)
         remaining -= len(chunk)
-    raw = b''.join(chunks)
-    _require(len(raw) == before.st_size and _identity(os.fstat(fd)) == _identity(before) and
-             os.fstat(fd).st_atime_ns == before.st_atime_ns, 'input-changed-during-read')
+    raw = b"".join(chunks)
+    _require(
+        len(raw) == before.st_size
+        and _identity(os.fstat(fd)) == _identity(before)
+        and os.fstat(fd).st_atime_ns == before.st_atime_ns,
+        "input-changed-during-read",
+    )
     return raw, _identity(before)
 
 
 def _trusted_generation():
     # Existing historical-source authority, not a newly invented record anchor.
     from millefeuille.domain.ordinary_seeded_prefix_resume import SOURCE
+
     return SOURCE
 
 
 def _snapshot(source_root):
     root = _path(source_root)
-    package = root / 'millefeuille'
+    package = root / "millefeuille"
     pins, selected, directory_identities, file_identities = {}, {}, [], []
     total = 0
-    wanted = {'millefeuille/domain/' + module + '.py' for module, _ in _SLOTS.values()}
+    wanted = {"millefeuille/domain/" + module + ".py" for module, _ in _SLOTS.values()}
 
     def visit(fd, relative):
         nonlocal total
         status = os.fstat(fd)
-        _require(stat.S_ISDIR(status.st_mode) and status.st_uid in (0, os.geteuid()) and
-                 not status.st_mode & 0o022, 'unsafe-source-directory')
+        _require(
+            stat.S_ISDIR(status.st_mode)
+            and status.st_uid in (0, os.geteuid())
+            and not status.st_mode & 0o022,
+            "unsafe-source-directory",
+        )
         directory_identities.append((relative, _identity(status), status.st_atime_ns))
         for name in sorted(os.listdir(fd)):
-            if name == '__pycache__':
+            if name == "__pycache__":
                 continue
             child = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            if name.endswith('.pyc') and not stat.S_ISDIR(child.st_mode):
+            if name.endswith(".pyc") and not stat.S_ISDIR(child.st_mode):
                 continue
-            rel = relative + '/' + name
-            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NOATIME | os.O_CLOEXEC | os.O_NONBLOCK
-            child_fd = os.open(name, flags | (os.O_DIRECTORY if stat.S_ISDIR(child.st_mode) else 0), dir_fd=fd)
+            rel = relative + "/" + name
+            flags = (
+                os.O_RDONLY
+                | os.O_NOFOLLOW
+                | os.O_NOATIME
+                | os.O_CLOEXEC
+                | os.O_NONBLOCK
+            )
+            child_fd = os.open(
+                name,
+                flags | (os.O_DIRECTORY if stat.S_ISDIR(child.st_mode) else 0),
+                dir_fd=fd,
+            )
             try:
-                _require(_identity(os.fstat(child_fd)) == _identity(child), 'source-entry-replaced')
+                _require(
+                    _identity(os.fstat(child_fd)) == _identity(child),
+                    "source-entry-replaced",
+                )
                 if stat.S_ISDIR(child.st_mode):
                     visit(child_fd, rel)
                 else:
-                    _require(len(pins) < _MAX_FILES, 'source-file-bound')
+                    _require(len(pins) < _MAX_FILES, "source-file-bound")
                     raw, identity = _read_fd(child_fd, limit=_MAX_BYTES - total)
                     total += len(raw)
                     pins[rel] = hashlib.sha256(raw).hexdigest()
@@ -147,24 +191,31 @@ def _snapshot(source_root):
                         selected[rel] = raw
             finally:
                 os.close(child_fd)
-        _require(_identity(os.fstat(fd)) == _identity(status) and
-                 os.fstat(fd).st_atime_ns == status.st_atime_ns, 'source-directory-changed')
+        _require(
+            _identity(os.fstat(fd)) == _identity(status)
+            and os.fstat(fd).st_atime_ns == status.st_atime_ns,
+            "source-directory-changed",
+        )
 
     fd = _open(package, directory=True)
     try:
-        visit(fd, 'millefeuille')
+        visit(fd, "millefeuille")
     finally:
         os.close(fd)
-    _require(_digest(pins) == _trusted_generation() and set(selected) == wanted,
-             'unqualified-complete-historical-generation')
+    _require(
+        _digest(pins) == _trusted_generation() and set(selected) == wanted,
+        "unqualified-complete-historical-generation",
+    )
     # Check named paths again after the complete snapshot: an equal-byte rename
     # is not silently treated as the same physical historical source.
     for relative, identity, atime in directory_identities + file_identities:
         fd = _open(root / relative, directory=stat.S_ISDIR(identity[2]))
         try:
             status = os.fstat(fd)
-            _require(_identity(status) == identity and status.st_atime_ns == atime,
-                     'source-identity-drift')
+            _require(
+                _identity(status) == identity and status.st_atime_ns == atime,
+                "source-identity-drift",
+            )
         finally:
             os.close(fd)
     return str(root), pins, selected
@@ -172,37 +223,56 @@ def _snapshot(source_root):
 
 def _extract_literal(raw, symbol):
     tree = ast.parse(raw)
-    matches = [node for node in tree.body if isinstance(node, ast.Assign) and
-               len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and
-               node.targets[0].id == symbol]
-    _require(len(matches) == 1, 'missing-or-ambiguous-historical-slot')
+    matches = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == symbol
+    ]
+    _require(len(matches) == 1, "missing-or-ambiguous-historical-slot")
     value = matches[0].value
-    if symbol == 'SKIPPED_PAPER':
-        _require(isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and
-                 value.func.id == 'Path' and len(value.args) == 1 and not value.keywords,
-                 'unsupported-historical-path-constructor')
+    if symbol == "SKIPPED_PAPER":
+        _require(
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "Path"
+            and len(value.args) == 1
+            and not value.keywords,
+            "unsupported-historical-path-constructor",
+        )
         value = value.args[0]
     # literal_eval cannot call imports/functions or execute the frozen source.
     result = ast.literal_eval(value)
-    _require(type(result) is (str if symbol in ('FROZEN_ROOT', 'SKIPPED_PAPER') else dict),
-             'historical-slot-type')
+    _require(
+        type(result) is (str if symbol in ("FROZEN_ROOT", "SKIPPED_PAPER") else dict),
+        "historical-slot-type",
+    )
     return result
 
 
 def extract(source_root):
     """Build a protected data descriptor; never opens retained paper products."""
     root, pins, modules = _snapshot(source_root)
-    values = {slot: _extract_literal(modules['millefeuille/domain/' + module + '.py'], symbol)
-              for slot, (module, symbol) in _SLOTS.items()}
-    return {'schema': SCHEMA, 'source_root': root, 'source_pins': pins,
-            'source_pins_sha256': _trusted_generation(), 'values': values,
-            'execution_authority': False}
+    values = {
+        slot: _extract_literal(modules["millefeuille/domain/" + module + ".py"], symbol)
+        for slot, (module, symbol) in _SLOTS.items()
+    }
+    return {
+        "schema": SCHEMA,
+        "source_root": root,
+        "source_pins": pins,
+        "source_pins_sha256": _trusted_generation(),
+        "values": values,
+        "execution_authority": False,
+    }
 
 
 def _no_duplicates(pairs):
     result = {}
     for key, value in pairs:
-        _require(key not in result, 'duplicate-json-key')
+        _require(key not in result, "duplicate-json-key")
         result[key] = value
     return result
 
@@ -215,14 +285,30 @@ def load(path):
     finally:
         os.close(fd)
     value = json.loads(raw, object_pairs_hook=_no_duplicates)
-    _require(type(value) is dict and set(value) == {
-        'schema', 'source_root', 'source_pins', 'source_pins_sha256', 'values', 'execution_authority'},
-        'descriptor-fields')
-    _require(value['schema'] == SCHEMA and value['execution_authority'] is False and
-             value['source_pins_sha256'] == _trusted_generation(), 'descriptor-not-authority')
-    expected = extract(value['source_root'])
+    _require(
+        type(value) is dict
+        and set(value)
+        == {
+            "schema",
+            "source_root",
+            "source_pins",
+            "source_pins_sha256",
+            "values",
+            "execution_authority",
+        },
+        "descriptor-fields",
+    )
+    _require(
+        value["schema"] == SCHEMA
+        and value["execution_authority"] is False
+        and value["source_pins_sha256"] == _trusted_generation(),
+        "descriptor-not-authority",
+    )
+    expected = extract(value["source_root"])
     # Canonical-byte comparison rejects int/bool substitutions Python == accepts.
-    _require(_canonical(value) == _canonical(expected), 'descriptor-not-authentic-extraction')
+    _require(
+        _canonical(value) == _canonical(expected), "descriptor-not-authentic-extraction"
+    )
     return expected
 
 
@@ -230,39 +316,50 @@ def write_descriptor(source_root, output):
     """Optional native export into an existing owner-private installation dir."""
     value = extract(source_root)
     path = _path(output)
-    original_intent = Path(value['values']['_INHERITED_BASELINE']['intent']['path'])
-    _require(original_intent.parent.parent.name == 'ordinary-invocations', 'unsupported-original-root-layout')
+    original_intent = Path(value["values"]["_INHERITED_BASELINE"]["intent"]["path"])
+    _require(
+        original_intent.parent.parent.name == "ordinary-invocations",
+        "unsupported-original-root-layout",
+    )
     retained_root = original_intent.parent.parent.parent
-    _require(not path.is_relative_to(Path(value['source_root'])) and
-             not path.is_relative_to(_path(__file__).parents[2]) and
-             not path.is_relative_to(retained_root) and
-             not path.is_relative_to(Path(value['values']['SKIPPED_PAPER'])),
-             'descriptor-output-in-protected-source-or-retained-tree')
+    _require(
+        not path.is_relative_to(Path(value["source_root"]))
+        and not path.is_relative_to(_path(__file__).parents[2])
+        and not path.is_relative_to(retained_root)
+        and not path.is_relative_to(Path(value["values"]["SKIPPED_PAPER"])),
+        "descriptor-output-in-protected-source-or-retained-tree",
+    )
     fd = _open(path.parent, directory=True)
     try:
         status = os.fstat(fd)
-        _require(status.st_uid == os.geteuid() and not status.st_mode & 0o077,
-                 'output-directory-not-owner-private')
-        output_fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
-                            os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
-        with os.fdopen(output_fd, 'wb') as handle:
-            handle.write(_canonical(value) + b'\n')
+        _require(
+            status.st_uid == os.geteuid() and not status.st_mode & 0o077,
+            "output-directory-not-owner-private",
+        )
+        output_fd = os.open(
+            path.name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600,
+            dir_fd=fd,
+        )
+        with os.fdopen(output_fd, "wb") as handle:
+            handle.write(_canonical(value) + b"\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.fsync(fd)
     finally:
         os.close(fd)
-    _require(_canonical(load(path)) == _canonical(value), 'export-readback-mismatch')
+    _require(_canonical(load(path)) == _canonical(value), "export-readback-mismatch")
     return path
 
 
 class _Binding:
-    __slots__ = ('seal', 'pid', 'values')
+    __slots__ = ("seal", "pid", "values")
 
     def __init__(self, descriptor):
         self.seal = _SEAL
         self.pid = os.getpid()
-        self.values = copy.deepcopy(descriptor['values'])
+        self.values = copy.deepcopy(descriptor["values"])
 
 
 def protected_value(slot):
@@ -273,17 +370,21 @@ def protected_value(slot):
     fork or outlive the command (whose existing pools join before return).
     """
     binding = _ACTIVE
-    _require(type(binding) is _Binding and binding.seal is _SEAL and
-             binding.pid == os.getpid() and slot in _SLOTS,
-             'native-protected-recovery-input-required')
+    _require(
+        type(binding) is _Binding
+        and binding.seal is _SEAL
+        and binding.pid == os.getpid()
+        and slot in _SLOTS,
+        "native-protected-recovery-input-required",
+    )
     return copy.deepcopy(binding.values[slot])
 
 
 def command_options(argv):
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--protected-recovery-source', type=Path)
-    group.add_argument('--protected-recovery-input', type=Path)
+    group.add_argument("--protected-recovery-source", type=Path)
+    group.add_argument("--protected-recovery-input", type=Path)
     return parser.parse_known_args(argv)
 
 
@@ -297,11 +398,16 @@ def command_scope(argv):
     # One console command per process. A concurrent unconfigured command must
     # not accidentally borrow a different command's data binding. Worker threads
     # inside this command require no separate scope or credential capability.
-    _require(_SCOPE_LOCK.acquire(blocking=False), 'protected-command-already-active')
+    _require(_SCOPE_LOCK.acquire(blocking=False), "protected-command-already-active")
     try:
-        _require(_ACTIVE is None, 'protected-binding-already-active')
+        _require(_ACTIVE is None, "protected-binding-already-active")
         # Help must not read a private descriptor or frozen source.
-        if source is None and descriptor is None or '--help' in remaining or '-h' in remaining:
+        if (
+            source is None
+            and descriptor is None
+            or "--help" in remaining
+            or "-h" in remaining
+        ):
             yield remaining
             return
         try:
@@ -309,7 +415,9 @@ def command_scope(argv):
         except ProtectedRecoveryError:
             raise
         except (OSError, ValueError, TypeError, KeyError, SyntaxError, RecursionError):
-            raise ProtectedRecoveryError('protected-input-qualification-failed') from None
+            raise ProtectedRecoveryError(
+                "protected-input-qualification-failed"
+            ) from None
         _ACTIVE = _Binding(value)
         try:
             yield remaining

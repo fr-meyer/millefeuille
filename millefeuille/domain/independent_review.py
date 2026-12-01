@@ -47,7 +47,20 @@ def prepare_review_request(run, note_path, payload_path, *, revision=0):
         "auth_class": "subscription_oauth",
         "task": "independent-review",
         "input": {
-            "instruction": "Independently review ALL supplied source/OCR/table evidence, scientific synthesis, exact note and payload. Reject unsupported claims, omissions affecting conclusions, wrong numbers/citations, classification contradictions or unsafe payloads. No rewriting. Return only JSON with decision PASS, REVISE or HOLD, complete_source_read boolean, complete_note_payload_read boolean, material_findings array of objects with exactly issue, affected_claim, source_references (nonempty string array), repairable (boolean), and hashes copied exactly. REVISE requires all findings safely repairable from supplied evidence. Irresolvable uncertainty means HOLD. PASS requires no findings.",
+            "instruction": (
+                "Independently review ALL supplied source/OCR/table evidenc"
+                "e, scientific synthesis, exact note and payload. Reject un"
+                "supported claims, omissions affecting conclusions, wrong n"
+                "umbers/citations, classification contradictions or unsafe "
+                "payloads. No rewriting. Return only JSON with decision PAS"
+                "S, REVISE or HOLD, complete_source_read boolean, complete_"
+                "note_payload_read boolean, material_findings array of obje"
+                "cts with exactly issue, affected_claim, source_references "
+                "(nonempty string array), repairable (boolean), and hashes "
+                "copied exactly. REVISE requires all findings safely repair"
+                "able from supplied evidence. Irresolvable uncertainty mean"
+                "s HOLD. PASS requires no findings."
+            ),
             "hashes": hashes,
             "byte_counts": {k: len(v) for k, v in raw.items()},
             "evidence": {k: v.decode("utf-8") for k, v in raw.items()},
@@ -84,7 +97,11 @@ def review(run, note_path, payload_path, *, revision=0, store=None):
         validate_response(request, response)
     else:
         if store is None:
-            store = n.safe_path(n.load(run.parent.parent.parent / "RUN-AUTHORITY.json")["taxonomy_store"])
+            store = n.safe_path(
+                n.load(run.parent.parent.parent / "RUN-AUTHORITY.json")[
+                    "taxonomy_store"
+                ]
+            )
 
         def admission():
             admit(run, n.safe_path(store))

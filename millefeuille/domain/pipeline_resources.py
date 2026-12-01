@@ -1,9 +1,13 @@
 """20 GiB floor plus bounded admitted worker/revision headroom."""
-import os, shutil
+
+import os
+import shutil
 from pathlib import Path
 from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.pipeline_guards import check_pause, create_pause
+
 FLOOR = 20 * 1024**3
+
 
 class ResourceFloorError(RuntimeError):
     """Global operational stop before admitting another effect."""
@@ -43,11 +47,14 @@ def check(output, store, workers=1, revisions=0, *, ignore_pause=False):
 
 def admit(run, store):
     from millefeuille.domain.request_recovery import _normal_stage_scope, _root
+
     _normal_stage_scope(_root(Path(run)))
     output = run.parent.parent.parent
     policy_path = output / "PIPELINE-POLICY.json"
     policy = n.load(policy_path) if policy_path.exists() else {}
-    n.require(not any(k in policy for k in ("runtime_budget", "successor", "run_authority")))
+    n.require(
+        not any(k in policy for k in ("runtime_budget", "successor", "run_authority"))
+    )
     check(
         output,
         store,
@@ -56,9 +63,9 @@ def admit(run, store):
     )
 
 
-
 def before_native_work(path, *, record=True):
     from millefeuille.domain.request_recovery import _normal_stage_scope, _root
+
     path = Path(path)
     _normal_stage_scope(_root(path))
     output = path
@@ -67,5 +74,12 @@ def before_native_work(path, *, record=True):
     output = output.parent.parent if output.name == "runs" else Path(path)
     policy_path = output / "PIPELINE-POLICY.json"
     policy = n.load(policy_path) if policy_path.exists() else {}
-    n.require(not any(k in policy for k in ("runtime_budget", "successor", "run_authority")))
-    check(output, output, policy.get("concurrency", 1), policy.get("max_revision_rounds", 0))
+    n.require(
+        not any(k in policy for k in ("runtime_budget", "successor", "run_authority"))
+    )
+    check(
+        output,
+        output,
+        policy.get("concurrency", 1),
+        policy.get("max_revision_rounds", 0),
+    )

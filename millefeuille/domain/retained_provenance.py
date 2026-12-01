@@ -3,6 +3,7 @@
 No retention execution, PDF restoration, cloud read, credential or network route.
 All I/O is delegated to the selector's shared-budget anchored private reader.
 """
+
 from millefeuille.domain.protected_recovery import protected_value
 
 from contextlib import ExitStack
@@ -337,7 +338,7 @@ def _named_skipped(reader, path):
     """Read ONLY a whitelisted original, under normal anchored custody/budgets."""
     import os
 
-    expected = protected_value('SKIPPED_ORIGINALS')[str(path)]
+    expected = protected_value("SKIPPED_ORIGINALS")[str(path)]
     fd = reader.stack.enter_context(reader.api._directory(path.parent, reader.budget))
     entries = reader.api._entries(fd, reader.budget)
     need(path.name in entries, "missing exact named skipped record")
@@ -359,7 +360,8 @@ def _prove_skipped(reader, manifest, reservation, selected):
     """Exact 8BQ absence/asset DENY equivalence; outcome stays UNKNOWN."""
     paper, run = reader.paper, reader.paper / "runs" / SKIPPED_RUN
     need(
-        paper == Path(protected_value('SKIPPED_PAPER')) and manifest["run_id"] == SKIPPED_RUN,
+        paper == Path(protected_value("SKIPPED_PAPER"))
+        and manifest["run_id"] == SKIPPED_RUN,
         "not exact skipped original paper/run",
     )
     mr, original_manifest = reader.read(paper / "manifest.json")
@@ -407,7 +409,7 @@ def _prove_skipped(reader, manifest, reservation, selected):
         == "runs/" + SKIPPED_RUN + "/00-selected.json",
         "skipped manifest selection reference",
     )
-    paths = [Path(name) for name in protected_value('SKIPPED_ORIGINALS')]
+    paths = [Path(name) for name in protected_value("SKIPPED_ORIGINALS")]
     ir, intent = _named_skipped(reader, paths[0])
     rr, result = _named_skipped(reader, paths[1])
     source = manifest["source"]
@@ -503,7 +505,7 @@ def prove(api, fd, paper, entries, budget, seeds, manifest, reservation, selecte
     run = paper / "runs" / manifest["run_id"]
     reader = Reader(api, fd, paper, entries, budget, seeds)
     try:
-        if paper == Path(protected_value('SKIPPED_PAPER')):
+        if paper == Path(protected_value("SKIPPED_PAPER")):
             return _prove_skipped(reader, manifest, reservation, selected)
         intent_record, intent = reader.read(run / "07-retention-intent.json")
         _, completed = reader.read(run / "08-retention-completed.json")
@@ -639,8 +641,11 @@ def prove(api, fd, paper, entries, budget, seeds, manifest, reservation, selecte
         evidence = reader.read(run / "ocr/direct-mistral/evidence.json")[1]
         response = reader.read(run / "ocr/direct-mistral/provider-response.json")[1]
         from millefeuille.domain.pdf_chunks import PDFChunkError, verify_chunked
+
         try:
-            verify_chunked(run / "ocr/direct-mistral", evidence, response, reader=reader)
+            verify_chunked(
+                run / "ocr/direct-mistral", evidence, response, reader=reader
+            )
         except PDFChunkError as error:
             raise UnprovedError("chunked original custody: " + str(error)) from error
         journal = reader.read(run / "ocr/direct-mistral/reservation.json")[1]

@@ -34,12 +34,19 @@ def _observed_process(module, function, argv):
     try:
         code = getattr(import_module("millefeuille.cli." + module), function)(argv)
     except SystemExit as error:
-        code = error.code if type(error.code) is int else (0 if error.code is None else 2)
-        native_progress("terminal", "returned" if code == 0 else "stopped", exit_code=code)
+        code = (
+            error.code if type(error.code) is int else (0 if error.code is None else 2)
+        )
+        native_progress(
+            "terminal", "returned" if code == 0 else "stopped", exit_code=code
+        )
         raise
     except BaseException as error:
-        native_progress("terminal", "interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
-                        exception_class=type(error).__name__)
+        native_progress(
+            "terminal",
+            "interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
+            exception_class=type(error).__name__,
+        )
         raise
     native_progress("terminal", "returned" if code == 0 else "stopped", exit_code=code)
     return code
@@ -67,7 +74,9 @@ def _dispatch(args):
                 if args[0] == "process":
                     from millefeuille.utils.progress import native_progress
 
-                    native_progress("terminal", "stopped", stage="cli-load", exit_code=2)
+                    native_progress(
+                        "terminal", "stopped", stage="cli-load", exit_code=2
+                    )
                 return 2
         module, function = ROUTES[args[0]]
         if args[0] == "process" and "--help" not in args[1:] and "-h" not in args[1:]:
@@ -82,15 +91,24 @@ def entrypoint():
     args = sys.argv[1:]
     if not args or args[0] not in ROUTES:
         return _dispatch(args)
-    from millefeuille.domain.protected_recovery import command_scope, ProtectedRecoveryError
+    from millefeuille.domain.protected_recovery import (
+        command_scope,
+        ProtectedRecoveryError,
+    )
+
     try:
         with command_scope(args[1:]) as remaining:
             return _dispatch([args[0], *remaining])
     except ProtectedRecoveryError as exc:
         import json
-        result = {'status': 'blocked-no-retry', 'stage': 'protected-recovery-input',
-                  'exception_class': type(exc).__name__, 'execution_authority': False}
+
+        result = {
+            "status": "blocked-no-retry",
+            "stage": "protected-recovery-input",
+            "exception_class": type(exc).__name__,
+            "execution_authority": False,
+        }
         if isinstance(exc, ProtectedRecoveryError):
-            result['reason'] = str(exc)
+            result["reason"] = str(exc)
         print(json.dumps(result, sort_keys=True))
         return 2
