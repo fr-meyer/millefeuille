@@ -10,8 +10,8 @@
     ".github/ci/validate.py": "3f4bad8533631443f94986d9a5d9987be77229132a2cb9e1fc0f12a1c0f1b29f"
   },
   "ci_overlays": {
-    ".github/workflows/ci.yml": "a0d3d3a746b5063f768c16253e812be0d941666cfcd90aae0e2a18184a16085b",
-    "tests/test_cross_platform_ci.py": "a5dd72b78df2e4e830517c2971e8462391050f33a1176ccaed9618b8c3be0445",
+    ".github/workflows/ci.yml": "c9638b468fa4a60fcacae155437f6de2e83c0daee4006979cae1290a3fdf8af9",
+    "tests/test_cross_platform_ci.py": "5856f28e0fecd09dd31ea02eeb30f048eaa2343feba02fa453cc0964525ab255",
     "tests/test_release_publication_safety.py": "421555fb933b3e8d839d1c36b4aa9c6bca49a21ca9759f7babe9a16b07a872af"
   },
   "files": {
