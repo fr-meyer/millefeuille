@@ -1,11 +1,53 @@
 """Process-profile observations, not native HTTP accounting or token enforcement."""
 
+import math
+
 from millefeuille.clients.direct_generation import (
     DirectGenerationError,
     canonical,
     digest,
     strict_json,
 )
+
+
+def _same_json_value(left, right):
+    """Compare decoded JSON without conflating booleans, numbers or signed zero."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            type(key) is str and _same_json_value(value, right[key])
+            for key, value in left.items()
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _same_json_value(a, b) for a, b in zip(left, right)
+        )
+    if type(left) is float:
+        return (
+            math.isfinite(left)
+            and math.isfinite(right)
+            and left == right
+            and (left != 0 or math.copysign(1, left) == math.copysign(1, right))
+        )
+    return type(left) in (str, int, bool, type(None)) and left == right
+
+
+def _sdk_digest_matches(evidence, key, value):
+    raw_key = key + "_canonical_json"
+    if raw_key not in evidence:
+        # Existing compatible evidence keeps its original validation path.
+        return digest(canonical(value)) == evidence[key + "_sha256"]
+    raw = evidence[raw_key]
+    if type(raw) is not str:
+        return False
+    try:
+        decoded = strict_json(raw)
+        return _same_json_value(decoded, value) and (
+            digest(raw.encode("utf-8")) == evidence[key + "_sha256"]
+        )
+    except (DirectGenerationError, UnicodeError, ValueError, TypeError, RecursionError):
+        return False
 
 
 def validate(request, response):
@@ -16,8 +58,14 @@ def validate(request, response):
     identity = {key: value for key, value in request.items() if key != "request_id"}
     need(request["request_id"] == digest(canonical(identity)), rule='evidence-gate-001')
     e = response["transport_evidence"]
+    codec_fields = {"sdk_payload_canonical_json", "sdk_result_canonical_json"}
+    present_codec_fields = set(e) & codec_fields
     need(
-        (set(e) - {"local_runtime"})
+        not present_codec_fields or present_codec_fields == codec_fields,
+        rule="evidence-gate-002",
+    )
+    need(
+        (set(e) - {"local_runtime"} - codec_fields)
         == {
             "kind",
             "execution",
@@ -57,7 +105,7 @@ def validate(request, response):
     need(type(e["payload_count"]) is int and e["payload_count"] == 1, rule='evidence-gate-010')
     need(type(e["response_count"]) is int and e["response_count"] == 1, rule='evidence-gate-011')
     wire = e["sdk_payload"]
-    need(isinstance(wire, dict) and digest(canonical(wire)) == e["sdk_payload_sha256"], rule='evidence-gate-012')
+    need(isinstance(wire, dict) and _sdk_digest_matches(e, "sdk_payload", wire), rule='evidence-gate-012')
     need(wire.get("model") == "gpt-6-astra", rule='evidence-gate-013')
     need(wire.get("reasoning", {}).get("effort") == "xhigh", rule='evidence-gate-014')
     need(wire.get("tools") == [] and wire.get("tool_choice") == "none", rule='evidence-gate-015')
@@ -86,7 +134,7 @@ def validate(request, response):
             "usage",
         }
     , rule='evidence-gate-020')
-    need(digest(canonical(r)) == e["sdk_result_sha256"], rule='evidence-gate-021')
+    need(_sdk_digest_matches(e, "sdk_result", r), rule='evidence-gate-021')
     need(r["role"] == "assistant" and r["provider"] == "openai", rule='evidence-gate-022')
     need(r["responseId"] == response["provider_request_id"], rule='evidence-gate-023')
     need(r["responseModel"] == "gpt-6-astra" and r["stopReason"] == "stop", rule='evidence-gate-024')

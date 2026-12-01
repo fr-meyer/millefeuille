@@ -172,6 +172,14 @@ Portable secure-file reads and legacy retrieval retain their existing guarded
 Windows path; no POSIX safety check is relaxed to substitute that path for
 pinned-root or mutation operations.
 
+## Native ordinary batches
+
+The packaged `millefeuille batch` command includes local `plan`/`status`,
+exclusive policy preparation, sequential ordinary processing, and explicit new-attempt
+retry/unstarted continuation. It reuses `process --live --writeback`, not a private
+CLI or historical provider route. Old effect graphs remain read-only, never
+silently upgraded. See [the batch contract and migration boundary](docs/native-batch.md).
+
 ## Runtime Prerequisites
 
 The following environment variables must be set **before running** the pipeline.

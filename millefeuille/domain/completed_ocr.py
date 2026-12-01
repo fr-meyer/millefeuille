@@ -20,7 +20,9 @@ def resolve(run, *, record=None):
     No deadline observation, reservation, refund or dispatch occurs here.
     """
     run = n.safe_path(run)
-    record = n.load(run / "03-ocr-completed.json") if record is None else record
+    from millefeuille.domain.native_readmission_paths import stage_root
+    work = stage_root(run)
+    record = n.load(work / "03-ocr-completed.json") if record is None else record
     n.require("d5" not in record)
     fresh = "d5" in record
     n.require(set(record) == {"files", "result"})
@@ -32,16 +34,16 @@ def resolve(run, *, record=None):
     source = manifest["source"]
     n.require(source["ref"] == "source.pdf")
     n.require(run.parent.name == "runs" and run.parent.parent.name == f"{manifest['library_type']}-{manifest['library_id']}-{manifest['item_key']}")
-    started = n.load(run / "02-ocr-started.json")
+    started = n.load(work / "02-ocr-started.json")
     n.require(started["run_id"] == run.name and started["source_sha256"] == source["sha256"])
-    base = run / "ocr" / "direct-mistral"
+    base = work / "ocr" / "direct-mistral"
     n.require(all(not (run / name).exists() and not (run / name).is_symlink() for name in ("ocr-retry750-fresh","ocr-d5-fresh")))
     paths = {}
     for key, name in NAMES.items():
         path = base / name
         pin = record["files"][key]
         n.require(set(pin) == {"ref", "sha256"})
-        n.require(pin["ref"] == str(path.relative_to(run)))
+        n.require(pin["ref"] == str(path.relative_to(work)))
         n.require(record["result"][key] == str(path))
         n.require(n.sha(n.read_bytes(path, 64 * 1024 * 1024)) == pin["sha256"])
         paths[key] = path
@@ -62,6 +64,8 @@ def resolve(run, *, record=None):
     n.require(evidence["fulltext_sha256"] == record["files"]["fulltext_path"]["sha256"])
     n.require(evidence["original_pdf_path"] == str(base / "original.pdf"))
     n.require(evidence["cleanup"] == n.load(base / "cleanup.json")["status"] == "deleted")
+    from millefeuille.domain.pdf_chunks import verify_chunked
+    verify_chunked(base, evidence, response)
     # PDF deletion belongs to the separately gated retention transaction.
     for pdf in (run.parent.parent / source["ref"], base / "original.pdf"):
         n.safe_path(pdf)

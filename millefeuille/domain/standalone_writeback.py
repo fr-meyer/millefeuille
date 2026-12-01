@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 from html.parser import HTMLParser
 import json
-from millefeuille.credentials import credential_value
 import os
 from pathlib import Path
 import re
@@ -15,6 +14,7 @@ import time
 
 import httpx
 
+from millefeuille.credentials import credential_value
 from millefeuille.domain.taxonomy import (
     validate_taxonomy_lock,
     validate_taxonomy_registry,
@@ -72,15 +72,37 @@ def safe_path(path):
     return path
 
 
-def read_bytes(path, cap=CAP):
+def read_bytes(path, cap=None):
+    """Read ordinary private data with stable custody, no artificial byte quota.
+
+    cap is a legacy compatible argument, not an execution/accounting limit.
+    """
     path = safe_path(path)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NOATIME", 0))
     with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid())
-        require(info.st_mode & 0o077 == 0 and info.st_size <= cap)
-        raw = stream.read(cap + 1)
-        require(len(raw) <= cap)
+        before = os.fstat(stream.fileno())
+        require(stat.S_ISREG(before.st_mode) and before.st_uid == os.getuid())
+        require(before.st_mode & 0o077 == 0 and before.st_nlink == 1)
+        raw = stream.read()
+        fields = (
+            "st_dev",
+            "st_ino",
+            "st_mode",
+            "st_uid",
+            "st_gid",
+            "st_nlink",
+            "st_size",
+            "st_mtime_ns",
+            "st_ctime_ns",
+        )
+        def identity(value):
+            return tuple(getattr(value, field) for field in fields)
+        require(
+            identity(before)
+            == identity(os.fstat(stream.fileno()))
+            == identity(path.lstat())
+            and len(raw) == before.st_size
+        )
         return raw
 
 
@@ -335,7 +357,6 @@ class Transport:
                 chunks = bytearray()
                 async for chunk in response.aiter_bytes():
                     chunks.extend(chunk)
-                    require(len(chunks) <= CAP)
                 return parse(bytes(chunks)), response.headers
 
     async def close(self):
@@ -454,6 +475,10 @@ async def execute(context, live):
         reserved = True
         # Exactly one POST, with no retry or library-version concurrency claim.
         _normal_stage_scope(_root(c["run"]))
+        from millefeuille.domain.deferred_execution import admitted_stage
+        from millefeuille.domain.pipeline_receipts import dispatch_reserved
+        with admitted_stage(journal, "note"):
+            dispatch_reserved(journal, lambda: None)
         ack, ack_headers = await writer.request(
             "POST",
             base + "/items",

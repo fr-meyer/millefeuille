@@ -25,21 +25,34 @@ def _identity(s):
 
 def _pin(path, *, private=False):
     path = safe_path(path)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    noatime = getattr(os, "O_NOATIME", 0)
+    require(type(noatime) is int and noatime > 0)
+    path_before = path.stat(follow_symlinks=False)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | noatime)
     try:
         before = os.fstat(fd)
+        require(_identity(path_before) == _identity(before))
+        require(path_before.st_atime_ns == before.st_atime_ns)
         require(stat.S_ISREG(before.st_mode) and before.st_uid == os.getuid())
-        require(before.st_nlink == 1 and not before.st_mode & (0o077 if private else 0o022))
-        require(before.st_size <= 128 * 1024 * 1024)
+        require(
+            before.st_nlink == 1 and not before.st_mode & (0o077 if private else 0o022)
+        )
         h = hashlib.sha256()
         while True:
             part = os.read(fd, 65536)
-            if not part: break
+            if not part:
+                break
             h.update(part)
         require(_identity(os.fstat(fd)) == _identity(before))
+        current = safe_path(path).stat(follow_symlinks=False)
+        require(_identity(current) == _identity(before))
+        require(
+            path_before.st_atime_ns == os.fstat(fd).st_atime_ns == current.st_atime_ns
+        )
         return {"identity": _identity(before), "sha256": h.hexdigest()}
     finally:
         os.close(fd)
+
 
 def _paths(context):
     root = c.directory(context["run"], context.get("revision", 0))

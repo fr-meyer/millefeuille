@@ -1,12 +1,18 @@
 """Read-only continuation fence and authenticated existing-winner readers.
 Historical policy registration/operator modes are not public entrypoints.
 """
+
+import hashlib
+import os
 from pathlib import Path
-import hashlib, os, stat
+import stat
+
 from millefeuille.domain import standalone_writeback as n
+
 SCHEMA = "millefeuille-zero-provider-continuation/v1"
 FACTS = "millefeuille-postrun-observation/v1"
 _POLICIES = {}
+
 
 def _identity(s):
     return {
@@ -19,6 +25,7 @@ def _identity(s):
             "st_gid",
             "st_nlink",
             "st_size",
+            "st_atime_ns",
             "st_mtime_ns",
             "st_ctime_ns",
         )
@@ -29,6 +36,9 @@ def _read_raw(path, *, technical=False, source_receipt=False):
     """Descriptor walk: no ancestor/final symlinks; declared private/technical role."""
     p = Path(path)
     n.require(p.is_absolute() and ".." not in p.parts)
+    # No ordinary-read fallback: missing/unsupported/unusable NOATIME must stop.
+    noatime = getattr(os, "O_NOATIME", 0)
+    n.require(type(noatime) is int and noatime > 0)
     fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
     try:
         for part in p.parts[1:-1]:
@@ -39,7 +49,7 @@ def _read_raw(path, *, technical=False, source_receipt=False):
             fd = child
         leaf = os.open(
             p.name,
-            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | noatime,
             dir_fd=fd,
         )
         try:
@@ -48,9 +58,10 @@ def _read_raw(path, *, technical=False, source_receipt=False):
             # Source acceptance receipts alone retain legacy0644 and tightened0600.
             # Generic technical/native PAUSE and private roles stay exact.
             n.require(not source_receipt or not technical)
-            allowed_modes = {0o600, 0o644} if source_receipt else {0o644 if technical else 0o600}
+            allowed_modes = (
+                {0o600, 0o644} if source_receipt else {0o644 if technical else 0o600}
+            )
             n.require(stat.S_IMODE(before.st_mode) in allowed_modes)
-            n.require(before.st_size <= 64 * 1024 * 1024)
             chunks = []
             while True:
                 part = os.read(leaf, 1024 * 1024)

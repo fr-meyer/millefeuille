@@ -1,14 +1,15 @@
 """Native filesystem fences and fair local admission, no background service."""
-from millefeuille.credentials import credential_value
-
 from contextlib import contextmanager
+from contextvars import ContextVar
+import fcntl
 import os
+from pathlib import Path
 import re
 import stat
-from pathlib import Path
-import fcntl
 import threading
 import time
+
+from millefeuille.credentials import credential_value
 from millefeuille.domain import standalone_writeback as n
 
 
@@ -16,7 +17,23 @@ class Paused(Exception):
     """No new stage admitted; already started effects must settle."""
 
 
+_WORKER_STOP = ContextVar("ordinary_worker_stop", default=None)
+
+
+@contextmanager
+def stop_on(event):
+    """Invocation-local deny-only stop; never grants or bypasses admission."""
+    token = _WORKER_STOP.set(event)
+    try:
+        yield
+    finally:
+        _WORKER_STOP.reset(token)
+
+
 def check_pause(path):
+    event = _WORKER_STOP.get()
+    if event is not None and event.is_set():
+        raise Paused("worker group stopped before stage admission")
     if path and os.path.lexists(path):
         raise Paused("pipeline paused before stage admission")
 
@@ -148,37 +165,53 @@ def fence(store, authority_path, keys, policy):
                 continue
             if path.exists():
                 if n.load(path) != value:
-                    n.require(n.load(path) == value)
+                    from millefeuille.domain.batch_retry import successor
+                    successor(store, authority_path, key, value)
             else:
                 n.save_new(path, value)
 
 
 @contextmanager
 def stage(run, name):
+    from millefeuille.domain.deferred_execution import admitted_stage
     from millefeuille.domain.request_recovery import _normal_stage_scope, _root
+
     _normal_stage_scope(_root(run))
     check_pause(run.parent.parent.parent / "PAUSE")
-    import uuid
+    with admitted_stage(run, name):
+        import uuid
 
-    root = run.parent.parent / "pipeline-observations"
-    root.mkdir(mode=0o700, exist_ok=True)
-    identity = uuid.uuid4().hex
-    started = time.time()
-    monotonic = time.monotonic()
-    n.save_new(
-        root / (identity + "-start.json"), {"stage": name, "started_at": started}
-    )
-    try:
-        yield
-    finally:
-        n.save_new(
-            root / (identity + "-end.json"),
-            {
-                "stage": name,
+        root = run.parent.parent / "pipeline-observations"
+        root.mkdir(mode=0o700, exist_ok=True)
+        identity = uuid.uuid4().hex
+        started = time.time()
+        monotonic = time.monotonic()
+        binding = n.load(run.parent.parent / "reservation.json")
+        n.require(binding["run_id"] == run.name)
+        scope = {
+            "stage": name,
+            "observation_id": identity,
+            "run_dir": str(run),
+            "item_key": binding["item_key"],
+            "library_id": binding["library_id"],
+            "binding_sha256": n.digest(binding),
+        }
+        n.save_new(root / (identity + "-start.json"), {**scope, "started_at": started})
+        try:
+            yield
+        finally:
+            end = {
+                **scope,
                 "ended_at": time.time(),
                 "elapsed_seconds": time.monotonic() - monotonic,
-            },
-        )
+            }
+            if name == "science":
+                request = run / "analysis" / "summary-request.json"
+                if request.exists():
+                    from millefeuille.domain.postrun_reuse import _ref
+
+                    end["request"] = _ref(request)
+            n.save_new(root / (identity + "-end.json"), end)
 
 
 def _marker_role(path):
@@ -274,21 +307,41 @@ def validate_pause_root(root):
         pass
 
 
+def _marker_read_signature(info):
+    """Lossless stat comparison only for the protected read-only marker path."""
+    values = (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+        info.st_nlink,
+        info.st_size,
+        info.st_atime_ns,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+    n.require(all(type(value) is int for value in values))
+    return values
+
+
 def marker_identity(path, *, _durable=False):
     """Read-only identity of an owned EMPTY 0600/legacy-0644 native stop."""
+    noatime = getattr(os, "O_NOATIME", 0)
+    n.require(type(noatime) is int and noatime > 0)
     path, _ = _marker_role(path)
     with _marker_parent(path) as (parent, links):
         before = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
         _marker_file(before, parent)
         fd = os.open(
             path.name,
-            os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK | noatime,
             dir_fd=parent,
         )
         try:
             opened = os.fstat(fd)
             _marker_file(opened, parent)
-            n.require(_marker_signature(before) == _marker_signature(opened))
+            n.require(_marker_read_signature(before) == _marker_read_signature(opened))
             n.require(os.read(fd, 1) == b"")
             if _durable:
                 os.fsync(fd)
@@ -296,9 +349,10 @@ def marker_identity(path, *, _durable=False):
             after = os.fstat(fd)
             named = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
             n.require(
-                _marker_signature(opened)
-                == _marker_signature(after)
-                == _marker_signature(named)
+                _marker_read_signature(before)
+                == _marker_read_signature(opened)
+                == _marker_read_signature(after)
+                == _marker_read_signature(named)
             )
             _marker_ancestry(links)
             return {

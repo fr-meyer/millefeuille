@@ -22,7 +22,9 @@ import httpx
 
 from millefeuille.domain.writeback_http import _identity, _pairs, _project
 
-PDF_CAP = 50_000_000
+from millefeuille.domain.pdf_chunks import ORIGINAL_MAX_BYTES
+
+PDF_CAP = ORIGINAL_MAX_BYTES
 JSON_CAP = 1_000_000
 
 
@@ -294,6 +296,9 @@ def _artifact(value, name, root):
 
 
 def _operate(args):
+    from millefeuille.domain.deferred_execution import retention_preflight
+    if args.live:
+        retention_preflight(args.keep_pdf)
     from millefeuille.domain.paper_intake import extract_and_analyze
 
     if getattr(args, "status", False):
@@ -317,62 +322,161 @@ def _operate(args):
     if args.writeback and args.library_type != "user":
         raise ProcessError("Scientific note publication supports user libraries")
     if args.writeback:
-        from millefeuille.domain.clean_inventory import build
-        from millefeuille.domain.clean_taxonomy import current
-        from millefeuille.domain.standalone_writeback import load
-        store = _safe_path(args.taxonomy_store)
-        registry = current(store)
-        inventory = build(args.historical_taxonomy, registry["registry_id"],
-                          {"library_type": args.library_type,
-                           "library_id": os.environ.get("ZOTERO_LIBRARY_ID", ""),
-                           "item_keys": [args.item_key]})
-        initial = load(store / "initialization.json")["initial_registry"]
-        seed = initial.get("seed_provenance")
-        if seed is not None and not any(
-                row["source_sha256"] == seed["raw_sha256"]
-                and row["semantic_sha256"] == seed["semantic_sha256"]
-                for row in inventory["sources"]):
-            raise ProcessError("Provide the actual seed taxonomy with --historical-taxonomy")
-        # Inputs are actual taxonomy provenance, never an owner-grant document.
-        # The detailed ancestry/tag checks are repeated against fresh final output.
-        if not credential_value("ZOTERO_WRITE_KEY", stage="writeback").strip():
-            raise ProcessError("Set ZOTERO_WRITE_KEY before publication processing")
+        writeback_preflight(args)
     result = extract_and_analyze(args)
     if not args.writeback or "run_dir" not in result:
         return result
+    result = finish_scientific_publication(args, result)
+    from millefeuille.domain.clean_retention import finish
+    return finish(result["run_dir"], result, keep_pdf=args.keep_pdf,
+                  publication=True, max_revision_rounds=args.max_revision_rounds)
+
+
+def writeback_preflight(args):
+    """The unchanged ordinary publication prerequisites, before any paid stage."""
+    from millefeuille.domain.clean_inventory import build
+    from millefeuille.domain.clean_taxonomy import current
+    from millefeuille.domain.standalone_writeback import load
+
+    store = _safe_path(args.taxonomy_store)
+    registry = current(store)
+    inventory = build(
+        args.historical_taxonomy,
+        registry["registry_id"],
+        {
+            "library_type": args.library_type,
+            "library_id": os.environ.get("ZOTERO_LIBRARY_ID", ""),
+            "item_keys": [args.item_key],
+        },
+    )
+    initial = load(store / "initialization.json")["initial_registry"]
+    seed = initial.get("seed_provenance")
+    if seed is not None and not any(
+        row["source_sha256"] == seed["raw_sha256"]
+        and row["semantic_sha256"] == seed["semantic_sha256"]
+        for row in inventory["sources"]
+    ):
+        raise ProcessError(
+            "Provide the actual seed taxonomy with --historical-taxonomy"
+        )
+    # Inputs are actual taxonomy provenance, never an owner-grant document.
+    # The detailed ancestry/tag checks are repeated against fresh final output.
+    if not credential_value("ZOTERO_WRITE_KEY", stage="writeback").strip():
+        raise ProcessError("Set ZOTERO_WRITE_KEY before publication processing")
+
+
+def finish_scientific_publication(args, result):
+    """Ordinary final publication, serialized through the existing native lane."""
+    from millefeuille.domain.pipeline_guards import Lane
+
+    with Lane(_safe_path(args.taxonomy_store)):
+        return publication_in_final_lane(args, result)
+
+
+def _review_or_correct_candidate(args, result, *, revision):
+    """One per-item preparation step, with NO taxonomy execution or writeback.
+
+    Internal boundary only. Returned values are in-process outcomes, NOT native
+    continuation descriptors or authority to replay a reserved provider request.
+    The current caller deliberately retains the original final lane until the
+    coordinator and immutable stage checkpoint readers support this boundary.
+    """
     from millefeuille.domain.scientific_note import prepare_note
-    from millefeuille.domain.scientific_completion import complete
-    from millefeuille.domain.scientific_revision import correct, science_path
+    from millefeuille.domain.scientific_revision import correct
     from millefeuille.domain.independent_review import ScientificUnresolved
-    from millefeuille.domain.clean_final import prepare, execute
-    from millefeuille.domain.clean_cards import export
-    from millefeuille.domain.pipeline_guards import Lane, check_pause
-    from millefeuille.domain.pipeline_receipts import save
+    from millefeuille.domain.pipeline_guards import check_pause
+
     run = _safe_path(result["run_dir"])
     store = _safe_path(args.taxonomy_store)
+    check_pause(run.parent.parent.parent / "PAUSE")
+    try:
+        prepared = prepare_note(run, store, revision=revision)
+        return "REVIEW_PASS", revision, prepared
+    except ScientificUnresolved as finding:
+        if (
+            finding.receipt["decision"] != "REVISE"
+            or revision >= args.max_revision_rounds
+        ):
+            raise
+        if not correct(run, revision + 1, revision, finding.receipt, store=store):
+            raise
+        return "RECLASSIFY_PENDING", revision + 1, None
+
+
+def _classify_corrected_candidate(args, result, *, revision):
+    """Fresh corrected classification; caller MUST own the serial final lane."""
+    from millefeuille.domain.clean_final import prepare, execute
+    from millefeuille.domain.clean_cards import export
+    from millefeuille.domain.scientific_revision import science_path
+    from millefeuille.domain.pipeline_receipts import save
+
+    run = _safe_path(result["run_dir"])
+    store = _safe_path(args.taxonomy_store)
+    memory_dir = getattr(args, "memory_dir", None)
+    context = prepare(run, store, revision=revision)
+    asyncio.run(execute(context, live=True))
+    save(
+        science_path(run, revision).parent / "classification-completed.json",
+        {"card": export(context, memory_dir)},
+    )
+
+
+def _commit_reviewed_candidate(args, result, *, revision, prepared):
+    """Unchanged exact-byte/card/native publication checks, under final lane."""
+    from millefeuille.domain.clean_final import prepare
+    from millefeuille.domain.clean_cards import validate_export
+    from millefeuille.domain.scientific_revision import science_path
+    from millefeuille.domain.scientific_completion import complete
+    from millefeuille.domain.decisions_classification import load, require
+
+    run = _safe_path(result["run_dir"])
+    store = _safe_path(args.taxonomy_store)
+    memory_dir = getattr(args, "memory_dir", None)
+    context = prepare(run, store, revision=revision)
+    card = validate_export(context, memory_dir)
+    card_receipt = (
+        run / "06-completed.json"
+        if revision == 0
+        else science_path(run, revision).parent / "classification-completed.json"
+    )
+    require(load(card_receipt)["card"] == card)
+    publication = complete(
+        run,
+        store,
+        inputs={"historical": args.historical_taxonomy, "lineage": []},
+        prepared=prepared,
+        retain_pdfs=True,
+        operator_live=True,
+    )
+    require(validate_export(context, memory_dir) == card)
+    return {
+        **result,
+        "card": card,
+        "revision": revision,
+        "publication": publication,
+        "status": "scientific-publication-verified-pdf-retained",
+    }
+
+
+def publication_in_final_lane(args, result):
+    """Serial compatibility wrapper; this does NOT enable parallel finalization.
+
+    Preserve review/revision/classification order and existing caller-owned Lane.
+    Never submit this wrapper concurrently as a parallel-review implementation.
+    """
+    from millefeuille.domain.decisions_classification import require
+
     revision = 0
-    with Lane(store):
-        while True:
-            check_pause(run.parent.parent.parent / "PAUSE")
-            try:
-                prepared = prepare_note(run, store, revision=revision)
-                break
-            except ScientificUnresolved as finding:
-                if (finding.receipt["decision"] != "REVISE"
-                        or revision >= args.max_revision_rounds):
-                    raise
-                if not correct(run, revision + 1, revision, finding.receipt, store=store):
-                    raise
-                revision += 1
-                context = prepare(run, store, revision=revision)
-                asyncio.run(execute(context, live=True))
-                save(science_path(run, revision).parent / "classification-completed.json",
-                     {"card": export(context)})
-        publication = complete(run, store, inputs={"historical": args.historical_taxonomy,
-                                                  "lineage": []},
-                               prepared=prepared, retain_pdfs=True, operator_live=True)
-    return {**result, "publication": publication,
-            "status": "scientific-publication-verified-pdf-retained"}
+    while True:
+        state, revision, prepared = _review_or_correct_candidate(
+            args, result, revision=revision
+        )
+        if state == "REVIEW_PASS":
+            return _commit_reviewed_candidate(
+                args, result, revision=revision, prepared=prepared
+            )
+        require(state == "RECLASSIFY_PENDING" and prepared is None)
+        _classify_corrected_candidate(args, result, revision=revision)
 
 
 def finalize_completed_run(
@@ -396,18 +500,33 @@ def finalize_completed_run(
 def run_process_cli(argv):
     parser = argparse.ArgumentParser(
         prog="millefeuille process",
-        description="Discover one tagged paper read-only; "
+        description="Discover explicitly tagged papers read-only; "
         "--live explicitly approves local PDF, "
         "OCR and analysis; --writeback additionally requests independently reviewed note/tag publication.",
     )
-    parser.add_argument("--tag", default="millefeuille")
-    parser.add_argument("--max-items", type=int, default=1)
+    from millefeuille.cli.batch_process import (
+        add_batch_options,
+        bounded_int,
+        normalize_process_options,
+    )
+
+    parser.add_argument("--credential-config", type=Path, default=None,
+                        help="Protected native metadata-rest auth config; live process acquires and pins before startup")
+    parser.add_argument("--tag", default=None,
+                        help="Exact input tag; required explicitly for bulk selection")
+    parser.add_argument(
+        "--max-items", type=bounded_int(1, 1000), default=None,
+        help="Finite selected total (default 1, or explicit batch size)",
+    )
+    add_batch_options(parser)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--status", action="store_true", help="Local retained-data status only; no credentials or network")
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--writeback", action="store_true",
                         help="Publish only after independent scientific review and fresh readback")
-    parser.add_argument("--max-revision-rounds", type=int, default=1)
+    parser.add_argument("--max-revision-rounds", type=bounded_int(0, 1), default=1)
+    parser.add_argument('--pdf-readmission-plan', type=Path)
+    parser.add_argument('--pdf-readmission-plan-sha256')
     parser.add_argument("--historical-taxonomy", type=Path, action="append", default=[],
                         help="Existing historical taxonomy input for semantic tag reconciliation")
     parser.add_argument(
@@ -422,7 +541,7 @@ def run_process_cli(argv):
     )
     parser.add_argument(
         "--memory-project-comment",
-        help="Optional project identity comment on exported memory lines",
+        help="Legacy-analysis-only project identity comment on exported memory lines",
     )
     parser.add_argument("--executor-command", metavar="JSON_ARGV")
     parser.add_argument("--taxonomy", type=Path)
@@ -433,12 +552,29 @@ def run_process_cli(argv):
     parser.add_argument("--shared-stop", type=Path)
     parser.add_argument("--library-type", choices=("user", "group"), default="user")
     parser.add_argument("--item-key", help="Pin the exact tagged parent item")
+    parser.add_argument("--max-ocr-requests", type=bounded_int(1, 64), default=64,
+                        help="Per-paper OCR request ceiling; each actual chunk is separately admitted")
+    parser.add_argument("--resume-ocr-chunks", action="store_true",
+                        help="Resume exact settled chunk checkpoints before science; unknown effects are refused")
     parser.add_argument("--attachment-key", help="Require the exact discovered PDF attachment")
-    parser.add_argument("--expected-item-version", type=int)
-    parser.add_argument("--expected-attachment-version", type=int)
-    parser.add_argument("--expected-pdf-size", type=int)
+    parser.add_argument("--expected-item-version", type=bounded_int(1, 2**63 - 1))
+    parser.add_argument(
+        "--expected-attachment-version", type=bounded_int(1, 2**63 - 1),
+    )
+    parser.add_argument("--expected-pdf-size", type=bounded_int(1, PDF_CAP))
     parser.add_argument("--expected-pdf-md5", help="Bind the accepted PDF MD5 to fresh Zotero metadata")
     args = parser.parse_args(argv)
+    normalize_process_options(parser, args)
+    if args.memory_project_comment is not None and not args.legacy_analysis_only:
+        parser.error("--memory-project-comment requires --legacy-analysis-only")
+    if args.resume_ocr_chunks and (args.bulk_process or not args.live or not args.item_key or args.max_items != 1):
+        parser.error("--resume-ocr-chunks requires live exact single-paper processing")
+    if args.bulk_process and args.max_ocr_requests != 64:
+        parser.error("Custom OCR request ceilings require exact single-paper mode")
+    if args.bulk_process:
+        from millefeuille.cli.batch_process import run_batch_process
+
+        return run_batch_process(args)
     try:
         with command_credential_scope(args, 'process'):
             # httpx INFO logs include signed redirect URLs, never enable these here.
@@ -465,7 +601,10 @@ def run_process_cli(argv):
             finally:
                 logging.getLogger("httpx").setLevel(old_level)
     except CredentialError as exc:
-        print(exc.code, file=__import__("sys").stderr)
+        from millefeuille.credential_provisioning import public_failure
+
+        print(json.dumps(public_failure(exc) or {"credential_error_code": "CREDENTIAL_AUTH_UNAVAILABLE"}),
+              file=__import__("sys").stderr)
         return 2
 
 

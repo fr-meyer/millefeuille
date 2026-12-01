@@ -158,12 +158,9 @@ def index(run):
 
 
 def science_path(run, revision=0):
+    from millefeuille.domain.native_readmission_paths import analysis_root, final_root
     n.require(type(revision) is int and revision >= 0)
-    return run / (
-        f"revisions/{revision}/scientific.json"
-        if revision
-        else "analysis/scientific.json"
-    )
+    return final_root(run) / f"revisions/{revision}/scientific.json" if revision else analysis_root(run) / 'scientific.json'
 
 
 def final_directory(run, revision=0):

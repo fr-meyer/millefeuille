@@ -6,7 +6,6 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {completeRequest, canonical, validateRequest, deadlinePolicy} from './sdk_science.mjs';
 const requireHost = createRequire('/app/package.json');
-const LIMIT = 2 * 1024 * 1024;
 const rawWrite = process.stdout.write.bind(process.stdout);
 process.stdout.write = () => true;
 process.stderr.write = () => true;
@@ -18,8 +17,8 @@ let result;
 try {
   if (process.argv.length !== 2 || process.env.MILLEFEUILLE_EXECUTION_PROFILE !== 'native-sdk-bridge/v1') throw new Error('profile');
   if (['NODE_OPTIONS','NODE_PATH','LD_PRELOAD','LD_AUDIT'].some(k => process.env[k])) throw new Error('startup-loader');
-  const chunks=[]; let bytes=0;
-  for await (const chunk of process.stdin) { bytes+=chunk.length; if(bytes>LIMIT) throw new Error('input-bound'); chunks.push(chunk); }
+  const chunks=[];
+  for await (const chunk of process.stdin) { chunks.push(chunk); }
   const wire=Buffer.concat(chunks).toString('utf8');
   const request=JSON.parse(wire);
   validateRequest(request,wire);
@@ -35,7 +34,7 @@ try {
   const completion=await sdk('simple-completion-runtime');
   result=await completeRequest(request,completion,getRuntimeConfig(),selectedProfile,diagnostic,wire,null,'native-sdk-bridge/v1');
   const output=canonical(result);
-  if(Buffer.byteLength(output)>LIMIT) throw new Error('output-bound');
+
   await emit(result);
   clearTimeout(timer);
   process.exit(0);

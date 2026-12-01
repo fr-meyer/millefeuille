@@ -245,7 +245,13 @@ def finish(context):
     }
     publish(root / "transition.json", canonical(transition))
     # install writes a durable adoption marker, CAS pointer, then receipt.
-    install(context["registry"], registry, context["store"], root, transition)
+    from millefeuille.domain.deferred_execution import publishing
+
+    with publishing(
+        context["store"] / "current.json",
+        taxonomy={"context": context, "successor": registry, "transition": transition},
+    ):
+        install(context["registry"], registry, context["store"], root, transition)
     return {"status": "final-classified", "final": final}
 
 
@@ -391,3 +397,144 @@ def _category_material(context, root):
         return request, path
     from millefeuille.domain.category_recovery import material
     return material(context, root)
+
+
+def _epoch_install_transition(material, material_ref):
+    """Exact native material/epoch binding, never a legacy paper transition."""
+    from millefeuille.domain import final_classification as classifier
+    plan = material['plan']
+    epoch = classifier._epoch_document(plan['epoch'])
+    require(epoch['kind'] == 'provisional')
+    return {'schema': 'millefeuille-native-classification-taxonomy-transition/v1',
+            'binding_sha256': sha(canonical(material)), 'epoch': plan['epoch'],
+            'predecessor': plan['current']['content_identity'],
+            'successor': material['resolved']['registry']['content_identity'],
+            'material_ref': material_ref, 'invocation_ref': epoch['invocation_ref'],
+            'selection_ref': epoch['selection_ref']}
+
+
+def install_epoch(registry, successor, store, journal, transition, *,
+                  expected_pointer, admit_install):
+    """Native clean-root CAS: semantic preparation BEFORE custody/current locks.
+
+    admit_install is the existing authenticated native precommit/custody scope.
+    It is not replaced by a caller mapping, a legacy install, or a retry lane.
+    A partial durable adoption/temporary/receipt refuses automatic replay.
+    """
+    import fcntl, os, stat
+    from millefeuille.domain import final_classification as classifier
+    from millefeuille.domain import standalone_writeback as n
+    from millefeuille.domain.final_durability import sync
+    from millefeuille.domain.ordinary_retained import pin, ref
+
+    store, journal = safe_path(store), safe_path(journal)
+    material_ref = transition['material_ref']
+    material = classifier._epoch_load(material_ref)
+    plan = material['plan']
+    epoch = classifier._epoch_document(plan['epoch'])
+    taxonomy.validate(registry); taxonomy.validate(successor)
+    require(classifier.epoch_reconcile_plan(plan['closed_ref'], store) == plan)
+    require(classifier.epoch_resolve_plan(plan, material['adjudications']) == material['resolved'])
+    require(registry == plan['current'] and successor == material['resolved']['registry'])
+    require(str(store) == epoch['store'])
+    require(journal == safe_path(plan['epoch']['path']).parent / 'reconciliation' / n.digest(plan))
+    require(material_ref == ref(journal / 'material.json'))
+    require(transition == _epoch_install_transition(material, material_ref))
+    require(expected_pointer == plan['current_ref'])
+    pointer = store / 'current.json'
+    require(expected_pointer['path'] == str(pointer))
+    pin(expected_pointer)
+    require(n.load(pointer) == taxonomy.pointer(registry))
+    version = store / (successor['taxonomy_version'] + '.json')
+    previous = ref(store / (registry['taxonomy_version'] + '.json'))
+    require(n.load(previous['path']) == registry)
+    installation = journal / 'installation.json'
+    adoption = store / ('.adoption-' + transition['binding_sha256'] + '.json')
+    temporary = store / ('.current-native-' + transition['binding_sha256'] + '.next')
+    require(not any(os.path.lexists(path) for path in (installation, adoption, temporary)))
+    before, after = taxonomy.pointer(registry), taxonomy.pointer(successor)
+    if successor != registry:
+        require(successor['registry_id'] == registry['registry_id'])
+        require(successor['previous_version'] == registry['taxonomy_version'])
+        require(successor['previous_content_identity'] == registry['content_identity'])
+    # All model/semantic validation, including authentic dispatch receipts in
+    # admit_install.__enter__, completes before its shared custody lock.
+    with admit_install(plan['epoch'], expected_pointer, successor):
+        lock_path = store / '.current.lock'
+        fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW | getattr(os, 'O_NOATIME', 0))
+        with os.fdopen(fd, 'r+b') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            info = os.fstat(lock.fileno()); named = lock_path.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid())
+            require((info.st_dev, info.st_ino) == (named.st_dev, named.st_ino))
+            require(ref(pointer) == expected_pointer and n.load(pointer) == before)
+            pin(previous)
+            pin(material_ref)
+            require(not any(os.path.lexists(path) for path in (installation, adoption, temporary)))
+            if version.exists():
+                require(n.load(version) == successor)
+            else:
+                n.save_new(version, successor)
+            n.save_new(adoption, transition)  # durable own intent before pointer effect
+            if successor != registry:
+                n.save_new(temporary, after)
+                require(ref(pointer) == expected_pointer and n.load(pointer) == before)
+                os.replace(temporary, pointer)
+                sync(store)
+            new_pointer = ref(pointer)
+            require(n.load(pointer) == after)
+            if successor == registry:
+                require(new_pointer == expected_pointer)  # no no-op inode churn
+            else:
+                require(new_pointer['ino'] != expected_pointer['ino'])
+                require(new_pointer['sha256'] == n.digest(after))
+            n.save_new(installation, transition)  # receipt only after durable CAS
+            proof = {'installation': ref(installation), 'adoption': ref(adoption),
+                     'successor': ref(version), 'old_pointer': expected_pointer,
+                     'new_pointer': new_pointer, 'before': before, 'after': after,
+                     'state': 'NO_CHANGE' if successor == registry else 'INSTALLED'}
+    return proof
+
+
+def verify_epoch_install(proof, material, material_ref, store, journal):
+    """Historical exact own install, not a current-pointer/ancestry substitute."""
+    from millefeuille.domain import final_classification as classifier
+    from millefeuille.domain import standalone_writeback as n
+    from millefeuille.domain.ordinary_retained import canonical_custody
+    store, journal = safe_path(store), safe_path(journal)
+    plan = material['plan']; registry = taxonomy.validate(plan['current'])
+    successor = taxonomy.validate(material['resolved']['registry'])
+    transition = _epoch_install_transition(material, material_ref)
+    epoch = classifier._epoch_document(plan['epoch'])
+    require(str(store) == epoch['store'])
+    require(journal == safe_path(plan['epoch']['path']).parent / 'reconciliation' / n.digest(plan))
+    require(material_ref['path'] == str(journal / 'material.json'))
+    require(set(proof) == {'installation', 'adoption', 'successor', 'old_pointer', 'new_pointer', 'before', 'after', 'state'})
+    require(proof['installation']['path'] == str(journal / 'installation.json'))
+    require(proof['adoption']['path'] == str(store / ('.adoption-' + transition['binding_sha256'] + '.json')))
+    require(proof['successor']['path'] == str(store / (successor['taxonomy_version'] + '.json')))
+    require(classifier._epoch_load(proof['installation']) == transition)
+    require(classifier._epoch_load(proof['adoption']) == transition)
+    require(classifier._epoch_load(proof['successor']) == successor)
+    require(proof['before'] == taxonomy.pointer(registry))
+    require(proof['after'] == taxonomy.pointer(successor))
+    old, new = proof['old_pointer'], proof['new_pointer']
+    require(old == plan['current_ref'])
+    require(set(old) == set(new) == {'path', 'sha256', 'dev', 'ino', 'custody'})
+    require(old['path'] == new['path'] == str(store / 'current.json'))
+    require(old['sha256'] == n.digest(taxonomy.pointer(registry)))
+    require(new['sha256'] == n.digest(taxonomy.pointer(successor)))
+    require(canonical_custody(old['custody']) == old['custody'])
+    require(canonical_custody(new['custody']) == new['custody'])
+    for field in ('dev', 'ino'):
+        require(old[field] == old['custody'][field] and new[field] == new['custody'][field])
+    for field in ('dev', 'mode', 'uid', 'gid', 'nlink'):
+        require(old['custody'][field] == new['custody'][field])
+    require(new['custody']['nlink'] == '1')
+    if successor == registry:
+        require(proof['state'] == 'NO_CHANGE' and old == new)
+    else:
+        require(proof['state'] == 'INSTALLED' and old['ino'] != new['ino'])
+        require(successor['previous_version'] == registry['taxonomy_version'])
+        require(successor['previous_content_identity'] == registry['content_identity'])
+    return True

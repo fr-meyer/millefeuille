@@ -1,7 +1,6 @@
 """Explicit standalone, one-paper processing. No Zotero mutation surface."""
 
 from __future__ import annotations
-from millefeuille.credentials import credential_value
 
 import asyncio
 from datetime import UTC, datetime
@@ -17,9 +16,12 @@ import uuid
 
 import httpx
 
+from millefeuille.credentials import credential_value
 from millefeuille.domain.writeback_http import _identity, _pairs, _project
 
-PDF_CAP = 50_000_000
+from millefeuille.domain.pdf_chunks import ORIGINAL_MAX_BYTES
+
+PDF_CAP = ORIGINAL_MAX_BYTES
 JSON_CAP = 1_000_000
 
 
@@ -36,7 +38,9 @@ def _json(raw):
 
 
 def _save(path, value):
-    with path.open("x", encoding="utf-8") as stream:
+    from millefeuille.domain.deferred_execution import publishing
+
+    with publishing(path), path.open("x", encoding="utf-8") as stream:
         os.chmod(path, 0o600)
         json.dump(
             value,
@@ -69,11 +73,13 @@ def _safe_path(path):
     return path
 
 
-async def _get(url, secret, *, cap, pdf=False):
+async def _get(url, secret, *, cap, pdf=False, response_metadata=None):
     # Caller constructs API URLs; credentials never cross a storage redirect.
     headers = {"Accept-Encoding": "identity", "Zotero-API-Version": "3"}
     if secret:
         headers["Zotero-API-Key"] = secret
+    if response_metadata is not None:
+        headers.update({"Cache-Control": "no-cache, no-store", "Pragma": "no-cache"})
     async with asyncio.timeout(60):
         async with httpx.AsyncClient(
             trust_env=False,
@@ -82,6 +88,15 @@ async def _get(url, secret, *, cap, pdf=False):
             timeout=20,
         ) as client:
             for hop in range(2):
+                from millefeuille.domain.batch_execution import (
+                    admit_path as batch_admit_path,
+                )
+                from millefeuille.domain.deferred_execution import (
+                    admit_path as deferred_admit_path,
+                )
+
+                batch_admit_path()
+                deferred_admit_path(role="discovery")
                 async with client.stream("GET", url, headers=headers) as response:
                     if response.status_code in (301, 302, 303, 307, 308):
                         if not pdf or hop:
@@ -128,13 +143,27 @@ async def _get(url, secret, *, cap, pdf=False):
                     ):
                         raise ProcessError("Compressed transport body refused")
                     length = response.headers.get("content-length")
-                    if length and (not length.isdigit() or int(length) > cap):
-                        raise ProcessError("Zotero response exceeds byte budget")
+                    if length and not length.isdigit():
+                        raise ProcessError("Invalid Zotero content length")
+                    if cap is not None and length is not None and int(length) > cap:
+                        raise ProcessError("Zotero response exceeds bounded input limit")
                     result = bytearray()
                     async for chunk in response.aiter_raw():
-                        if len(result) + len(chunk) > cap:
-                            raise ProcessError("Zotero response exceeds byte budget")
+                        if cap is not None and len(result) + len(chunk) > cap:
+                            raise ProcessError("Zotero response exceeds bounded input limit")
                         result.extend(chunk)
+                    if length is not None and len(result) != int(length):
+                        raise ProcessError("Zotero content-length mismatch")
+                    if response_metadata is not None:
+                        # Public response metadata only, never auth/storage URLs.
+                        response_metadata.update(
+                            {
+                                "last_modified_version": response.headers.get(
+                                    "last-modified-version"
+                                ),
+                                "total_results": response.headers.get("total-results"),
+                            }
+                        )
                     return bytes(result)
     raise ProcessError("Zotero response unavailable")
 
@@ -173,14 +202,61 @@ async def _discover(base, secret, tag, library_type, library_id, selected_key):
         x.get("tag") for x in data.get("tags", []) if isinstance(x, dict)
     }:
         raise PaperIneligible("Selected item is not a parent paper with the exact tag")
-    children_raw = await _get(
-        f"{base}/items/{key}/children?limit=11&format=json", secret, cap=JSON_CAP
-    )
-    children = _json(children_raw)
-    if not isinstance(children, list) or len(children) > 10:
-        raise PaperIneligible(
-            "Attachment discovery exceeds ten children; narrow manually"
+    # Shared ordinary intake must not truncate a bulk-selected parent at ten
+    # children. Enumerate every page under a finite bound before choosing a PDF.
+    children = []
+    children_pages = []
+    total = version = None
+    seen = set()
+    while total is None or len(children) < total:
+        if len(children) >= 10000:
+            raise PaperIneligible("Attachment discovery exceeds finite child bound")
+        metadata = {}
+        current_secret = credential_value("ZOTERO_READ_KEY", stage="discovery")
+        if current_secret != secret:
+            raise ProcessError("Discovery credential generation changed")
+        page_raw = await _get(
+            f"{base}/items/{key}/children?" + urlencode({
+                "start": len(children), "limit": 100, "format": "json",
+                "sort": "dateAdded", "direction": "asc",
+            }), secret, cap=JSON_CAP, response_metadata=metadata,
         )
+        children_pages.append({**metadata, "raw_utf8": page_raw.decode("utf-8"),
+                               "sha256": hashlib.sha256(page_raw).hexdigest(),
+                               "start": len(children)})
+        page = _json(page_raw)
+        count = metadata.get("total_results")
+        current = metadata.get("last_modified_version")
+        if (not isinstance(count, str) or not count.isdigit()
+                or not isinstance(current, str) or not current.isdigit()
+                or (total is not None and int(count) != total)
+                or (version is not None and current != version)):
+            raise ProcessError("Incomplete or changed child pagination metadata")
+        total, version = int(count), current
+        if total > 10000:
+            raise PaperIneligible("Attachment discovery exceeds finite child bound")
+        if not isinstance(page, list) or len(page) != min(100, total - len(children)):
+            raise ProcessError("Incomplete child discovery page")
+        for child in page:
+            child_key = _key(child.get("key"))
+            if child_key in seen:
+                raise ProcessError("Repeated child pagination identity")
+            seen.add(child_key)
+            child_data, child_library = child.get("data", {}), child.get("library", {})
+            if (child_data.get("key") != child_key
+                    or type(child.get("version")) is not int or child["version"] < 1
+                    or type(child_data.get("version")) is not int
+                    or child_data.get("version") != child["version"]
+                    or child_library.get("type") != library_type
+                    or type(child_library.get("id")) is not int
+                    or str(child_library["id"]) != library_id):
+                raise ProcessError("Child library/version identity mismatch")
+            if child["data"].get("parentItem") != key:
+                raise ProcessError("Child parent mismatch")
+        children.extend(page)
+    children_raw = json.dumps(
+        children, ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
     pdfs = []
     for child in children:
         child_data = child.get("data", {})
@@ -216,6 +292,7 @@ async def _discover(base, secret, tag, library_type, library_id, selected_key):
         "children_raw_utf8": children_raw.decode("utf-8"),
         "discovery_sha256": hashlib.sha256(raw).hexdigest(),
         "children_sha256": hashlib.sha256(children_raw).hexdigest(),
+        "children_pages": children_pages,
     }
 
 
@@ -225,9 +302,10 @@ def _selected_pdf_identity(selected, args):
     data = attachment["data"]
     if data.get("parentItem") != item["key"]:
         raise ProcessError("Selected PDF parent identity changed")
-    expected_key = getattr(args, "attachment_key", None)
-    if expected_key is not None and _key(expected_key) != attachment["key"]:
-        raise ProcessError("Selected PDF attachment identity changed")
+    for flag in ("attachment_key", "expected_attachment_key"):
+        expected_key = getattr(args, flag, None)
+        if expected_key is not None and _key(expected_key) != attachment["key"]:
+            raise ProcessError("Selected PDF attachment identity changed")
     for flag, observed in (("expected_item_version", item["version"]),
                            ("expected_attachment_version", attachment["version"])):
         expected = getattr(args, flag, None)
@@ -317,6 +395,10 @@ def _executor(value):
 
 
 def _artifact(value, name, root):
+    from millefeuille.domain.decisions_classification import (
+        read_bytes as custody_read_bytes,
+    )
+
     path = _safe_path(value.get(name, ""))
     if (
         not path.is_relative_to(root)
@@ -324,9 +406,15 @@ def _artifact(value, name, root):
         or not 0 < path.stat().st_size <= 100_000_000
     ):
         raise ProcessError(f"Adapter did not produce a nonempty local {name}")
+    try:
+        raw = custody_read_bytes(path, cap=100_000_000)
+    except (OSError, ValueError):
+        raise ProcessError(f"Adapter did not produce a nonempty local {name}") from None
+    if not 0 < len(raw) <= 100_000_000:
+        raise ProcessError(f"Adapter did not produce a nonempty local {name}")
     return {
         "ref": path.relative_to(root).as_posix(),
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "sha256": hashlib.sha256(raw).hexdigest(),
     }
 
 
@@ -336,24 +424,53 @@ def retained_papers(args):
         _key(args.item_key)
         library = os.environ.get("ZOTERO_LIBRARY_ID", "")
         paper_name = args.library_type + "-" + library + "-" + args.item_key
-        roots = [root]
+        from millefeuille.domain.batch_execution import (
+            declared_roots as batch_declared_roots,
+        )
+        from millefeuille.domain.deferred_execution import (
+            declared_roots as deferred_declared_roots,
+        )
+        roots = [
+            root,
+            *(
+                _safe_path(p)
+                for p in (*batch_declared_roots(), *deferred_declared_roots())
+            ),
+        ]
         if args.taxonomy_store:
-            fence = (_safe_path(args.taxonomy_store) / "paper-lifecycle-ownership"
-                     / (library + "-" + args.item_key + ".json"))
+            fence = (
+                _safe_path(args.taxonomy_store)
+                / "paper-lifecycle-ownership"
+                / (library + "-" + args.item_key + ".json")
+            )
             if fence.exists():
                 from millefeuille.domain.standalone_writeback import load
+
                 ownership = load(_safe_path(fence))
-                if ownership["item_key"] != args.item_key or ownership["library_id"] != library:
+                if (
+                    ownership["item_key"] != args.item_key
+                    or ownership["library_id"] != library
+                ):
                     raise ProcessError("Stored paper ownership identity mismatch")
                 roots.append(_safe_path(ownership["output_dir"]))
                 successors = fence.parent / (fence.stem + ".successors")
                 if successors.exists():
                     for path in sorted(successors.glob("*.json")):
                         successor = load(_safe_path(path))["successor"]
-                        if successor["item_key"] != args.item_key or successor["library_id"] != library:
+                        if (
+                            successor["item_key"] != args.item_key
+                            or successor["library_id"] != library
+                        ):
                             raise ProcessError("Stored successor identity mismatch")
                         roots.append(_safe_path(successor["output_dir"]))
-        return list(dict.fromkeys(path / paper_name for path in roots if (path / paper_name).exists()))
+        paths = list(
+            dict.fromkeys(
+                path / paper_name for path in roots if (path / paper_name).exists()
+            )
+        )
+        from millefeuille.domain.batch_retry import retained_allowed
+
+        return retained_allowed(paths, args)
     return []
 
 
@@ -369,7 +486,7 @@ def completion_result(binding, run, source_sha256):
 
 
 def clean_completion_result(context, binding, source_sha256, memory_dir=None):
-    """Same normal clean tail: verify/export actual card and retain local PDFs."""
+    """Verify/export card; PDFs remain until success-only retention."""
     from millefeuille.domain.clean_cards import export
 
     result = completion_result(binding, context["run"], source_sha256)
@@ -393,6 +510,11 @@ def publish_clean_completion(run, result):
 
 
 def extract_and_analyze(args):
+    from millefeuille.domain.deferred_execution import continuing_download
+    native_context = continuing_download()
+    if native_context is not None and native_context.get('pdf_readmission') is not None:
+        from millefeuille.domain.native_readmission_paths import readmission_extract
+        return readmission_extract(args, native_context)
     if args.live and not args.legacy_analysis_only and not args.item_key:
         raise ProcessError("Live scientific processing requires --item-key")
     if args.max_items != 1:
@@ -407,10 +529,45 @@ def extract_and_analyze(args):
         )
     root = _safe_path(args.output_dir)
     if hasattr(args, "writeback") and any(
-            (parent / "RUN-AUTHORITY.json").exists() for parent in (root, *root.parents)):
-        raise ProcessError("Use a new ordinary output directory, not a historical recovery root")
-    if retained_papers(args):
-        raise ProcessError("Paper already has retained work; completed/held attempts are never replayed")
+        (parent / "RUN-AUTHORITY.json").exists() for parent in (root, *root.parents)
+    ):
+        raise ProcessError(
+            "Use a new ordinary output directory, not a historical recovery root"
+        )
+    from millefeuille.domain.deferred_execution import continuing_download
+
+    continuation = continuing_download()
+    ocr_continuation = (
+        continuation is not None
+        and continuation.get("checkpoint") == "OCR_COMPLETE_SUMMARY_NOT_DISPATCHED"
+    )
+    chunk_resume = bool(getattr(args, "resume_ocr_chunks", False))
+    if chunk_resume and (not args.live or args.legacy_analysis_only):
+        raise ProcessError("Chunk resume requires live native scientific processing")
+    retained = retained_papers(args)
+    if continuation is not None:
+        from millefeuille.domain.ordinary_continue import check_download
+
+        check_download(continuation)
+        expected_paper = root / (
+            args.library_type
+            + "-"
+            + os.environ.get("ZOTERO_LIBRARY_ID", "")
+            + "-"
+            + args.item_key
+        )
+        if Path(continuation["paper"]) != expected_paper:
+            raise ProcessError("Download continuation paper identity mismatch")
+        retained = [path for path in retained if path != expected_paper]
+    expected_chunk_paper = root / (
+        args.library_type + "-" + os.environ.get("ZOTERO_LIBRARY_ID", "") + "-" + str(args.item_key))
+    if chunk_resume and (continuation is not None or retained != [expected_chunk_paper]):
+        raise ProcessError("Chunk resume requires only the exact retained original paper")
+    if retained and not chunk_resume:
+        raise ProcessError(
+            "Paper already has retained work; "
+            "completed/held attempts are never replayed"
+        )
     executor = None
     clean = not args.legacy_analysis_only
     if args.live:
@@ -425,10 +582,15 @@ def extract_and_analyze(args):
             generation_preflight()
             if args.executor_command:
                 raise ProcessError("Clean pipeline uses packaged adapter")
-            if registry["entries"] and not credential_value("OPENAI_API_KEY", stage="decisions").strip():
+            if (
+                registry["entries"]
+                and not credential_value("OPENAI_API_KEY", stage="decisions").strip()
+            ):
                 raise ProcessError("Decisions credential required before OCR")
         else:
-            if not args.legacy_analysis_only and not credential_value("OPENAI_API_KEY", stage="decisions"):
+            if not args.legacy_analysis_only and not credential_value(
+                "OPENAI_API_KEY", stage="decisions"
+            ):
                 raise ProcessError(
                     "Final classification requires OPENAI_API_KEY before OCR spend"
                 )
@@ -450,9 +612,10 @@ def extract_and_analyze(args):
             if len(taxonomy_bytes) > JSON_CAP:
                 raise ProcessError("Taxonomy changed beyond byte budget")
             from millefeuille.domain.direct_analysis import analyze_paper
-        if not credential_value("MISTRAL_API_KEY", stage="ocr").strip():
-            raise ProcessError("Set MISTRAL_API_KEY for live OCR")
-        from millefeuille.clients.direct_mistral import extract_pdf
+        if not ocr_continuation:
+            if not credential_value("MISTRAL_API_KEY", stage="ocr").strip():
+                raise ProcessError("Set MISTRAL_API_KEY for live OCR")
+            from millefeuille.clients.direct_mistral import extract_pdf
     library = os.environ.get("ZOTERO_LIBRARY_ID", "")
     secret = credential_value("ZOTERO_READ_KEY", stage="discovery")
     if not re.fullmatch(r"[1-9][0-9]{0,14}", library):
@@ -495,8 +658,8 @@ def extract_and_analyze(args):
             ],
         }
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    from millefeuille.domain.pipeline_resources import check as resource_check
     from millefeuille.domain import standalone_writeback as native
+    from millefeuille.domain.pipeline_resources import check as resource_check
 
     policy_path = root / "PIPELINE-POLICY.json"
     policy = native.load(policy_path) if policy_path.exists() else {}
@@ -512,110 +675,175 @@ def extract_and_analyze(args):
         policy.get("max_revision_rounds", 0),
     )
     paper = root / f"{args.library_type}-{library}-{key}"
-    try:
-        paper.mkdir(mode=0o700)
-    except FileExistsError:
-        raise ProcessError(
-            "Paper reservation already exists. Inspect its journal; do not retry "
-            "uncertain provider work or change output roots to bypass it."
-        ) from None
-    run_id = uuid.uuid4().hex
-    run = paper / "runs" / run_id
-    run.parent.mkdir(mode=0o700)
-    run.mkdir(mode=0o700)
-    binding = {
-        "run_id": run_id,
-        "library_type": args.library_type,
-        "library_id": library,
-        "item_key": key,
-        "attachment_key": attachment_key,
-        "item_version": item["version"],
-        "attachment_version": attachment["version"],
-        "tag": args.tag,
-        "max_items": 1,
-        "zotero_writeback": "none",
-    }
-    _save(paper / "reservation.json", binding)
-    _save(run / "00-selected.json", selected)
-    _save(run / "01-download-started.json", binding)
-    pdf = asyncio.run(
-        _get(f"{base}/items/{attachment_key}/file", secret, cap=PDF_CAP, pdf=True)
-    )
-    if not pdf.startswith(b"%PDF-"):
-        raise ProcessError("Downloaded attachment is not a PDF")
-    if (len(pdf) != pdf_identity["byte_size"]
-            or hashlib.md5(pdf, usedforsecurity=False).hexdigest() != pdf_identity["md5"]):
-        raise ProcessError("Downloaded PDF differs from fresh Zotero size/MD5")
-    _save(run / "01-download-verified.json", {
-        **binding, "verification": "matches-fresh-zotero-size-and-md5",
-        "source_identity": pdf_identity,
-    })
-    pdf_path = paper / "source.pdf"
-    with pdf_path.open("xb") as stream:
-        os.chmod(pdf_path, 0o600)
-        stream.write(pdf)
-        stream.flush()
-        os.fsync(stream.fileno())
-    digest = hashlib.sha256(pdf).hexdigest()
-    _save(
-        paper / "manifest.json",
-        {
-            "schema_version": "millefeuille-standalone-source-pack/v1",
-            **binding,
-            "created_at": datetime.now(UTC).isoformat(),
-            "source": {"ref": "source.pdf", "sha256": digest, "byte_size": len(pdf)},
-            "provenance": {
-                "intake_method": "live-zotero-api",
-                "selection_ref": f"runs/{run_id}/00-selected.json",
-            },
-            "verification": "download-size-and-md5-match-fresh-zotero-metadata",
-        },
-    )
-    del pdf
-    taxonomy_copy = None
-    if not clean:
-        taxonomy_copy = run / "taxonomy.json"
-        with taxonomy_copy.open("xb") as stream:
-            os.chmod(taxonomy_copy, 0o600)
-            stream.write(taxonomy_bytes)
-        if load_taxonomy_registry(taxonomy_copy) != registry:
-            raise ProcessError("Taxonomy changed after preflight")
-    _save(
-        run / "02-ocr-started.json",
-        {**binding, "source_sha256": digest, "model": "mistral-ocr-latest"},
-    )
-    if getattr(args, "shared_stop", None) and _safe_path(args.shared_stop).exists():
-        from millefeuille.domain.pipeline_guards import Paused
+    from millefeuille.domain.deferred_execution import publishing
 
-        raise Paused("pause before OCR")
-    from millefeuille.domain.pipeline_guards import stage
+    if chunk_resume:
+        from millefeuille.domain.pdf_chunks import resume_paper_context
+        run, binding, chunk_manifest = resume_paper_context(args, paper, selected)
+        run_id = run.name
+    elif continuation is None:
+        with publishing(paper):
+            try:
+                paper.mkdir(mode=0o700)
+            except FileExistsError:
+                raise ProcessError(
+                    "Paper reservation already exists. "
+                    "Inspect its journal; do not retry "
+                    "uncertain provider work or change output roots to bypass it."
+                ) from None
+            run_id = uuid.uuid4().hex
+            run = paper / "runs" / run_id
+            run.parent.mkdir(mode=0o700)
+            run.mkdir(mode=0o700)
+            binding = {
+                "run_id": run_id,
+                "library_type": args.library_type,
+                "library_id": library,
+                "item_key": key,
+                "attachment_key": attachment_key,
+                "item_version": item["version"],
+                "attachment_version": attachment["version"],
+                "tag": args.tag,
+                "max_items": 1,
+                "zotero_writeback": "none",
+            }
+            _save(paper / "reservation.json", binding)
+            _save(run / "00-selected.json", selected)
+            _save(run / "01-download-started.json", binding)
+    else:
+        from millefeuille.domain.ordinary_continue import (
+            check_download,
+            compare_selected,
+            n,
+        )
 
+        n.require(Path(continuation["paper"]) == paper)
+        check_download(continuation)
+        run_id = continuation["run_id"]
+        run = Path(continuation["run"])
+        binding = continuation["binding"]
+        compare_selected(
+            selected, n.load(run / "00-selected.json"), tag=args.tag, library=library
+        )
+        n.require(binding["library_id"] == library and binding["item_key"] == key)
+        # Preserve existing reservation/run/selected/download-started. Raw GET
+        # may repeat; this is not a new selection or provider-stage retry.
+    if ocr_continuation:
+        from millefeuille.domain import standalone_writeback as n
+        from millefeuille.domain.completed_ocr import resolve
+
+        n.require(clean)
+        resolve(run)
+        pdf_path = paper / "source.pdf"
+        digest = continuation["manifest"]["source"]["sha256"]
+        ocr = n.load(run / "03-ocr-completed.json")["result"]
+        taxonomy_copy = None
+    else:
+        if chunk_resume:
+            from millefeuille.domain.pdf_chunks import read_original
+            pdf = read_original(paper / "source.pdf")
+        else:
+            pdf = asyncio.run(
+                _get(f"{base}/items/{attachment_key}/file", secret, cap=PDF_CAP, pdf=True)
+            )
+        invalid_pdf_header = not pdf.startswith(b"%PDF-")
+        if (
+            len(pdf) != pdf_identity["byte_size"]
+            or hashlib.md5(pdf, usedforsecurity=False).hexdigest()
+            != pdf_identity["md5"]
+        ):
+            raise ProcessError("Downloaded PDF differs from fresh Zotero size/MD5")
+        if not chunk_resume:
+            _save(
+                run / "01-download-verified.json",
+                {
+                    **binding,
+                    "verification": "matches-fresh-zotero-size-and-md5",
+                    "source_identity": pdf_identity,
+                },
+            )
+            pdf_path = paper / "source.pdf"
+            with publishing(pdf_path), pdf_path.open("xb") as stream:
+                os.chmod(pdf_path, 0o600)
+                stream.write(pdf)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if invalid_pdf_header:
+                from millefeuille.clients.direct_mistral import document_failure
+
+                raise document_failure(run / "ocr", pdf, "invalid-pdf-header")
+            digest = hashlib.sha256(pdf).hexdigest()
+            _save(
+                paper / "manifest.json",
+                {
+                    "schema_version": "millefeuille-standalone-source-pack/v1",
+                    **binding,
+                    "created_at": datetime.now(UTC).isoformat(),
+                    "source": {
+                        "ref": "source.pdf",
+                        "sha256": digest,
+                        "byte_size": len(pdf),
+                    },
+                    "provenance": {
+                        "intake_method": "live-zotero-api",
+                        "selection_ref": f"runs/{run_id}/00-selected.json",
+                    },
+                    "verification": "download-size-and-md5-match-fresh-zotero-metadata",
+                },
+            )
+        if chunk_resume:
+            pdf_path = paper / "source.pdf"
+            digest = chunk_manifest["source"]["sha256"]
+        del pdf
+        taxonomy_copy = None
+        if not clean:
+            taxonomy_copy = run / "taxonomy.json"
+            with taxonomy_copy.open("xb") as stream:
+                os.chmod(taxonomy_copy, 0o600)
+                stream.write(taxonomy_bytes)
+            if load_taxonomy_registry(taxonomy_copy) != registry:
+                raise ProcessError("Taxonomy changed after preflight")
+        if not chunk_resume:
+            _save(
+                run / "02-ocr-started.json",
+                {**binding, "source_sha256": digest, "model": "mistral-ocr-latest"},
+            )
+        if getattr(args, "shared_stop", None) and _safe_path(args.shared_stop).exists():
+            from millefeuille.domain.pipeline_guards import Paused
+
+            raise Paused("pause before OCR")
+        from millefeuille.domain.pipeline_guards import stage
+        from millefeuille.domain.pipeline_resources import admit
+
+        admit(run, resource_store)
+        with stage(run, "ocr"):
+            ocr = extract_pdf(
+                pdf_path,
+                run / "ocr",
+                model="mistral-ocr-latest",
+                timeout_seconds=180.0,
+                max_pages=250,
+                max_input_bytes=PDF_CAP,
+                admission=lambda: admit(run, resource_store),
+                resume_chunks=chunk_resume,
+                max_ocr_requests=getattr(args, "max_ocr_requests", 64),
+            )
+        if ocr.get("requested_model") != "mistral-ocr-latest" or not ocr.get(
+            "returned_model"
+        ):
+            raise ProcessError("OCR model provenance missing or mismatched")
+        ocr_files = {
+            name: _artifact(ocr, name, run)
+            for name in ("fulltext_path", "evidence_path", "raw_response_path")
+        }
+        _save(run / "03-ocr-completed.json", {"files": ocr_files, "result": ocr})
     from millefeuille.domain.pipeline_resources import admit
 
-    admit(run, resource_store)
-    with stage(run, "ocr"):
-        ocr = extract_pdf(
-            pdf_path,
-            run / "ocr",
-            model="mistral-ocr-latest",
-            timeout_seconds=180.0,
-            max_pages=250,
-            max_input_bytes=PDF_CAP,
-            admission=lambda: admit(run, resource_store),
-        )
-    if ocr.get("requested_model") != "mistral-ocr-latest" or not ocr.get(
-        "returned_model"
-    ):
-        raise ProcessError("OCR model provenance missing or mismatched")
-    ocr_files = {
-        name: _artifact(ocr, name, run)
-        for name in ("fulltext_path", "evidence_path", "raw_response_path")
-    }
-    _save(run / "03-ocr-completed.json", {"files": ocr_files, "result": ocr})
-    _save(
-        run / "04-analysis-started.json",
-        {**binding, "model": "openai/gpt-6-astra", "reasoning": "xhigh"},
-    )
+    analysis_started = {**binding, "model": "openai/gpt-6-astra", "reasoning": "xhigh"}
+    if ocr_continuation:
+        n.require(n.load(run / "04-analysis-started.json") == analysis_started)
+    else:
+        _save(run / "04-analysis-started.json", analysis_started)
     if getattr(args, "shared_stop", None) and _safe_path(args.shared_stop).exists():
         from millefeuille.domain.pipeline_guards import Paused
 
@@ -661,6 +889,10 @@ def extract_and_analyze(args):
     if clean:
         result = clean_completion_result(context, binding, digest, args.memory_dir)
         publish_clean_completion(run, result)
+        if not getattr(args, "writeback", False):
+            from millefeuille.domain.clean_retention import finish
+
+            return finish(run, result, keep_pdf=args.keep_pdf)
         return result
     result = completion_result(binding, run, digest)
     _save(run / "06-completed.json", result)

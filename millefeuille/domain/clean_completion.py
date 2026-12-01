@@ -6,20 +6,21 @@ BINDING = ("run_id", "library_type", "library_id", "item_key", "attachment_key",
            "item_version", "attachment_version", "tag", "max_items", "zotero_writeback")
 
 
+
+
 def _snapshot(paper):
     # Reuse the established private single-link identity/hash fence, not a service.
     from millefeuille.domain.category_recovery import _pin
 
+    from millefeuille.domain.deferred_final import _checkpoint_entries
+
     pins = {}
-    total = 0
-    for path in paper.rglob("*"):
+    for path in _checkpoint_entries(paper, recursive=True):
         require(not path.is_symlink())
         if not path.is_file():
             continue
         pin = _pin(path, private=True)
         pins[str(path.relative_to(paper))] = pin
-        total += pin["identity"]["st_size"]
-        require(len(pins) <= 1024 and total <= 128 * 1024 * 1024)
     return pins
 
 
@@ -30,12 +31,14 @@ def _unchanged(paper, pins):
         require(_pin(paper / ref, private=True) == pin)
 
 
-def _inputs(run):
+def _inputs(run, *, retention_binding=False):
     from millefeuille.domain.manifest_lineage import validate
     from millefeuille.domain.paper_intake import _artifact
     from millefeuille.domain.completed_ocr import resolve
 
-    manifest, selected, _ = validate(run)  # Actual source PDF size/SHA/MD5 and lineage.
+    # Normal completion always requires actual source bytes. Only the pure
+    # retention binding composes with strict original07/08 after deletion.
+    manifest, selected, _ = validate(run, require_pdf=not retention_binding)
     paper = run.parent.parent
     reservation = load(paper / "reservation.json")
     require(set(reservation) == set(BINDING))
@@ -94,4 +97,5 @@ def complete(run_dir, store, output_dir=None):
     _unchanged(paper, pins)  # No pre-existing artifact may change before06publication.
     publish_clean_completion(run, result)
     _unchanged(paper, pins)
-    return result
+    from millefeuille.domain.clean_retention import finish
+    return finish(run, result, keep_pdf=False)

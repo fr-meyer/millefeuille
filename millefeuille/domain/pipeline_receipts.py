@@ -7,7 +7,10 @@ def save(path, value):
     if path.exists():
         n.require(n.load(path) == value)
     else:
-        n.save_new(path, value)
+        from millefeuille.domain.deferred_execution import publishing
+
+        with publishing(path):
+            n.save_new(path, value)
 
 
 def admission_records(request_path):
@@ -32,12 +35,26 @@ def admission_records(request_path):
             and type(value["sequence"]) is int
             and value["sequence"] == i
         )
+        if value["state"] == "PRE_DISPATCH_RECONCILED":
+            from millefeuille.domain.ordinary_ocr_continue import (
+                proof_path,
+                validate_adoption,
+            )
+
+            n.require(i == 2 and records[-1]["state"] == "DISPATCH_RESERVED")
+            n.require(value["reason"] == "matched-native-sdk-request-validation")
+            validate_adoption(request_path, n.load(proof_path(request_path)))
+            records.append(value)
+            continue
         n.require(value["state"] in {"NOT_STARTED", "DISPATCH_RESERVED"})
         n.require(value["reason"] in {"Paused", "ResourceFloorError", "admitted"})
         n.require(
             (value["state"] == "DISPATCH_RESERVED") == (value["reason"] == "admitted")
         )
-        n.require(not records or records[-1]["state"] == "NOT_STARTED")
+        n.require(
+            not records
+            or records[-1]["state"] in {"NOT_STARTED", "PRE_DISPATCH_RECONCILED"}
+        )
         records.append(value)
     return records
 
@@ -49,7 +66,11 @@ def proven_not_started(request_path):
 
 def _reserve_request(request_path, request, admission):
     if request_path.exists():
-        n.require(n.load(request_path) == request and proven_not_started(request_path))
+        n.require(n.load(request_path) == request)
+        if not proven_not_started(request_path):
+            from millefeuille.domain.ordinary_ocr_continue import adopt_request
+
+            n.require(adopt_request(request_path, request))
     admission()  # no new request or allowance consumed on first refusal
     if not request_path.exists():
         n.save_new(request_path, request)
@@ -81,13 +102,18 @@ def dispatch_reserved(request_path, admission):
     from millefeuille.domain.pipeline_resources import ResourceFloorError
 
     records = admission_records(request_path)
-    n.require(not records or records[-1]["state"] == "NOT_STARTED")
+    if records and records[-1]["state"] == "PRE_DISPATCH_RECONCILED":
+        from millefeuille.domain.ordinary_ocr_continue import active_adoption
+
+        n.require(active_adoption(request_path))
+    else:
+        n.require(not records or records[-1]["state"] == "NOT_STARTED")
     root = request_path.with_name(request_path.name + ".admission")
     root.mkdir(mode=0o700, exist_ok=True)
     sequence = len(records) + 1
 
     def record(state, reason):
-        n.save_new(
+        save(
             root / f"{sequence:06d}.json",
             {
                 "schema": "millefeuille-transport-admission/v1",
@@ -99,12 +125,26 @@ def dispatch_reserved(request_path, admission):
         )
 
     try:
+        from millefeuille.domain.batch_execution import admit_path as batch_admit_path
+        from millefeuille.domain.deferred_execution import (
+            admit_path as deferred_admit_path,
+        )
+
+        batch_admit_path(request_path)
+        deferred_admit_path(request_path)
         admission()
     except (Paused, ResourceFloorError) as error:
         record("NOT_STARTED", type(error).__name__)
+        from millefeuille.utils.progress import native_progress
+
+        native_progress("provider", "not-started", stage="transport")
         raise
     record("DISPATCH_RESERVED", "admitted")
+    from millefeuille.utils.progress import native_progress
+
+    native_progress("provider", "dispatch-reserved", stage="transport")
     from millefeuille.domain.native_physical import activate
+
     activate(request_path)
 
 
@@ -147,7 +187,14 @@ def _capture_generation_failure(request_path, error, stage, *, _capture_token=No
     }
     capture_scope = None
     n.require(_capture_token is None)
-    path = request_path.with_name(request_path.name + ".failure.json")
+    from millefeuille.domain.ordinary_ocr_continue import active_adoption
+
+    suffix = (
+        ".native-pre-dispatch-attempt.failure.json"
+        if active_adoption(request_path)
+        else ".failure.json"
+    )
+    path = request_path.with_name(request_path.name + suffix)
     n.require(len(n.canonical(value)) <= 8192)
     n.save_new(path, value)
     import hashlib
@@ -233,24 +280,87 @@ def generation_failure_fallback(error):
 def read_generation_failure(request_path, expected_sha256, capture_scope=None):
     """New strict semantic reader; historical Pipeline remains digest-only."""
     from millefeuille.clients.direct_generation import safe_diagnostic
-    raw = n.read_bytes(request_path.with_name(request_path.name + ".failure.json"), 8192)
+
+    original_path = request_path.with_name(request_path.name + ".failure.json")
+    raw = n.read_bytes(original_path, 8192)
+    if n.sha(raw) != expected_sha256:
+        from millefeuille.domain.ordinary_ocr_continue import (
+            proof_path,
+            validate_adoption,
+        )
+
+        validate_adoption(request_path, n.load(proof_path(request_path)))
+        raw = n.read_bytes(
+            request_path.with_name(
+                request_path.name + ".native-pre-dispatch-attempt.failure.json"
+            ),
+            8192,
+        )
     n.require(n.sha(raw) == expected_sha256)
     value = n.parse(raw)
-    fields = {"schema", "request_sha256", "stage", "native_admission", "exception_class", "diagnostic", "observation_only", "provider_outcome", "retry"}
+    fields = {
+        "schema",
+        "request_sha256",
+        "stage",
+        "native_admission",
+        "exception_class",
+        "diagnostic",
+        "observation_only",
+        "provider_outcome",
+        "retry",
+    }
     schema = value.get("schema")
-    n.require(schema in {"millefeuille-generation-failure-observation/v1", "millefeuille-generation-failure-observation/v2"})
-    n.require(set(value) == (fields | ({"capture_ref"} if schema.endswith("/v2") else set())))
+    n.require(
+        schema
+        in {
+            "millefeuille-generation-failure-observation/v1",
+            "millefeuille-generation-failure-observation/v2",
+        }
+    )
+    n.require(
+        set(value) == (fields | ({"capture_ref"} if schema.endswith("/v2") else set()))
+    )
     n.require(value["request_sha256"] == n.sha(n.read_bytes(request_path)))
-    n.require(value["stage"] in {"summary", "correction", "review", "classification", "taxonomy-category"})
-    n.require(value["exception_class"] == "DirectGenerationError" and value["observation_only"] is True)
-    n.require(value["provider_outcome"] == "unknown" and value["retry"] == "never-automatically")
+    n.require(
+        value["stage"]
+        in {"summary", "correction", "review", "classification", "taxonomy-category"}
+    )
+    n.require(
+        value["exception_class"] == "DirectGenerationError"
+        and value["observation_only"] is True
+    )
+    n.require(
+        value["provider_outcome"] == "unknown"
+        and value["retry"] == "never-automatically"
+    )
     n.require(safe_diagnostic(value["diagnostic"]) == value["diagnostic"])
     records = admission_records(request_path)
     admission = None
     if records:
         last = records[-1]
-        path = request_path.with_name(request_path.name + ".admission") / (f"{last['sequence']:06d}.json")
-        admission = {"sequence": last["sequence"], "state": last["state"], "receipt_sha256": n.sha(n.read_bytes(path))}
+        if (
+            value["native_admission"] is not None
+            and value["native_admission"]["sequence"] != last["sequence"]
+        ):
+            from millefeuille.domain.ordinary_ocr_continue import (
+                proof_path,
+                validate_adoption,
+            )
+
+            validate_adoption(request_path, n.load(proof_path(request_path)))
+            n.require(value["native_admission"]["sequence"] == 1)
+            last = records[0]
+        path = request_path.with_name(request_path.name + ".admission") / (
+            f"{last['sequence']:06d}.json"
+        )
+        admission = {
+            "sequence": last["sequence"],
+            "state": last["state"],
+            "receipt_sha256": n.sha(n.read_bytes(path)),
+        }
     n.require(value["native_admission"] == admission)
-    n.require(schema == "millefeuille-generation-failure-observation/v1" and capture_scope is None)
+    n.require(
+        schema == "millefeuille-generation-failure-observation/v1"
+        and capture_scope is None
+    )
     return value

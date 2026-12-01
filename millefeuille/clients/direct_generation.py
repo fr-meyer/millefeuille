@@ -22,7 +22,6 @@ import time
 
 SCHEMA = "millefeuille-direct-generation/v1"
 MODEL = "openai/gpt-6-astra"
-MAX_IO = 2 * 1024 * 1024
 
 
 class DirectGenerationError(ValueError):
@@ -232,10 +231,6 @@ def _generate(request, *, executor_argv, timeout_seconds=300, _capture_token=Non
     )
     budget_argv = tuple(argv)
     wire = canonical(request)
-    if len(wire) > MAX_IO:
-        raise DirectGenerationError(
-            "Generation request exceeds 2 MiB; no truncation performed"
-        , diagnostic={"layer": "python-envelope", "rule": 'python-gate-006'})
     # Do not accidentally hand API-key credentials to a subscription-only adapter.
     env = {
         k: v
@@ -248,7 +243,8 @@ def _generate(request, *, executor_argv, timeout_seconds=300, _capture_token=Non
             env.pop(key, None)
     pass_fds = (); budget = None; process = None
     reader = writer = None; capture = None; capture_entered = False
-    output = bytearray(); overflow = threading.Event(); io_stop = threading.Event()
+    output = bytearray()
+    io_stop = threading.Event()
     capture_deadline = time.monotonic() + timeout_seconds
     deadline = capture_deadline
     try:
@@ -260,6 +256,25 @@ def _generate(request, *, executor_argv, timeout_seconds=300, _capture_token=Non
         process_pass_fds = tuple(pass_fds) + (() if budget is None else tuple(budget.child))
         if len(set(process_pass_fds)) != len(process_pass_fds):
             raise DirectGenerationError("Inherited descriptor collision; no dispatch", diagnostic={"layer": "python-envelope", "rule": "descriptor-collision"})
+        from millefeuille.domain import batch_execution as batch_guard
+        batch_expiry = batch_guard.child_expiry()
+        env.pop(batch_guard.CHILD_EXPIRY, None)
+        if batch_expiry is not None:
+            env[batch_guard.CHILD_EXPIRY] = batch_expiry
+        from millefeuille.domain.deferred_execution import (
+            CHILD_EXPIRY,
+            CHILD_SCOPE,
+            child_expiry,
+            child_scope,
+        )
+        expiry = child_expiry()
+        env.pop(CHILD_EXPIRY, None)
+        env.pop(CHILD_SCOPE, None)
+        scope = child_scope()
+        if scope is not None:
+            env[CHILD_SCOPE] = scope
+        if expiry is not None:
+            env[CHILD_EXPIRY] = expiry
         process = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, env=env, shell=False, close_fds=True,
@@ -279,8 +294,6 @@ def _generate(request, *, executor_argv, timeout_seconds=300, _capture_token=Non
                 try: chunk = os.read(fd, 65536)
                 except BlockingIOError: continue
                 if not chunk: break
-                if len(output) + len(chunk) > MAX_IO:
-                    overflow.set(); break
                 output.extend(chunk)
         def send():
             fd = process.stdin.fileno(); offset = 0
@@ -298,11 +311,12 @@ def _generate(request, *, executor_argv, timeout_seconds=300, _capture_token=Non
         writer = threading.Thread(target=send, daemon=True)
         reader.start(); writer.start()
         while process.poll() is None or reader.is_alive() or writer.is_alive():
-            if overflow.is_set() or time.monotonic() >= deadline:
-                raise DirectGenerationError("Executor timeout/output bound reached; outcome uncertain, do not retry", diagnostic={"layer":"python-envelope", "rule":"python-gate-019"})
+            if time.monotonic() >= deadline:
+                raise DirectGenerationError(
+                    "Executor timeout reached; outcome uncertain, do not retry",
+                    diagnostic={"layer": "python-envelope", "rule": "python-gate-019"},
+                )
             time.sleep(0.01)
-        if overflow.is_set():
-            raise DirectGenerationError("Executor output limit exceeded; do not retry", diagnostic={"layer":"python-envelope", "rule":"python-gate-012"})
         if process.returncode:
             diagnostic = {}
             try: diagnostic = safe_diagnostic(strict_json(bytes(output)))

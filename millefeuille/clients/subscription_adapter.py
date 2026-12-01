@@ -5,7 +5,6 @@ import sys
 
 from millefeuille.clients.direct_generation import (
     DirectGenerationError,
-    MAX_IO,
     MODEL,
     SCHEMA,
     canonical,
@@ -66,11 +65,9 @@ def main():
             flags, budget_fds = split_flags(sys.argv[1:])
             fds = None
             require(not flags and budget_fds is None, rule='adapter-native-overrides')
-            raw = sys.stdin.buffer.read(MAX_IO + 1)
-            require(len(raw) <= MAX_IO, rule='adapter-gate-005')
+            raw = sys.stdin.buffer.read()
             result = complete(strict_json(raw), _capture_fds=fds, _budget_fds=budget_fds)
         wire = canonical(result)
-        require(len(wire) <= MAX_IO, rule='adapter-gate-003')
         sys.stdout.buffer.write(wire)
     except Exception as error:
         diagnostic = safe_diagnostic(getattr(error, "diagnostic", None))

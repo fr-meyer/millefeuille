@@ -68,9 +68,9 @@ def plan_export(context, output_dir=None):
     return root / name, raw, result
 
 
-def validate_export(context):
-    """Exact original card proof, without mkdir/publish/sync or alternate roots."""
-    path, raw, result = plan_export(context)
+def validate_export(context, output_dir=None):
+    """Exact card proof in its admitted destination, without filesystem writes."""
+    path, raw, result = plan_export(context, output_dir)
     require(read_bytes(path) == raw)
     return result
 

@@ -30,6 +30,44 @@ def run_source_pack_cli(
         raw_args = raw_args[1:]
     args = parser.parse_args(raw_args)
 
+    if args.command == "pdf-plan":
+        from pathlib import Path
+        import os
+        from millefeuille.domain.pdf_chunks import (
+            read_original, plan_pdf, encode, PDFChunkError,
+        )
+        try:
+            data = read_original(args.pdf)
+            plan, chunks = plan_pdf(data, max_pages=args.max_chunk_pages,
+                                     max_bytes=args.max_chunk_bytes,
+                                     max_chunks=args.max_ocr_requests)
+            target = Path(args.output).absolute()
+            if target.is_symlink():
+                raise PDFChunkError("plan-output-symlink")
+            target.mkdir(mode=0o700)  # exclusive; never overwrite prior evidence
+            for row, payload in chunks:
+                path = target / f"chunk-{row['index']:04d}.pdf"
+                with path.open("xb") as stream:
+                    os.chmod(path, 0o600)
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            with (target / "chunk-plan.json").open("xb") as stream:
+                os.chmod(target / "chunk-plan.json", 0o600)
+                stream.write(encode(plan))
+                stream.flush()
+                os.fsync(stream.fileno())
+            print(json.dumps({"status": "planned", "provider_calls": 0,
+                              "plan_path": str(target / "chunk-plan.json"),
+                              "source_sha256": plan["source_sha256"],
+                              "page_count": plan["input_page_count"],
+                              "chunk_count": len(chunks),
+                              "request_budget": plan["request_budget"]}, indent=2), file=out)
+            return 0
+        except (OSError, ValueError) as exc:
+            print("millefeuille source-pack pdf-plan: " + str(exc), file=err)
+            return 2
+
     if args.command == "materialize-imported":
         from millefeuille.domain.openkb_source_materialization import (
             materialize_imported_source,
@@ -159,6 +197,13 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+    plan_parser = subparsers.add_parser(
+        "pdf-plan", help="Offline page-aware OCR chunk admission; no credentials or providers.")
+    plan_parser.add_argument("--pdf", required=True)
+    plan_parser.add_argument("--output", required=True)
+    plan_parser.add_argument("--max-chunk-pages", type=int, default=250)
+    plan_parser.add_argument("--max-chunk-bytes", type=int, default=50_000_000)
+    plan_parser.add_argument("--max-ocr-requests", type=int, default=64)
     intake_parser = subparsers.add_parser(
         "intake",
         help="Create a source pack from local recovered-PDF evidence.",

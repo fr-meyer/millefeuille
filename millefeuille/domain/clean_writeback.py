@@ -1,11 +1,10 @@
 "Generic standalone tag-only transaction; ambiguous outcomes never retry."
-from millefeuille.credentials import credential_value
-
 import os
 import re
 
 import httpx
 
+from millefeuille.credentials import credential_value
 from millefeuille.domain.clean_final import directory, verify
 from millefeuille.domain.decisions_classification import (
     canonical,
@@ -294,8 +293,8 @@ async def execute(
 
         before = await snapshot()
         tags = tag_plan(before, final, labels)["tags"]
-        from millefeuille.domain.request_recovery import _normal_stage_scope, _root
         from millefeuille.domain.postrun_reuse import forbid_new_provider
+        from millefeuille.domain.request_recovery import _normal_stage_scope, _root
         _normal_stage_scope(_root(run))
         forbid_new_provider()
         journal.mkdir(mode=0o700)
@@ -309,6 +308,10 @@ async def execute(
             os.close(fd)
         sync_directory(journal.parent)
         if not tags_equal(before["parent"]["data"]["tags"], tags):
+            from millefeuille.domain.deferred_execution import admitted_stage
+            from millefeuille.domain.pipeline_receipts import dispatch_reserved
+            with admitted_stage(journal / "intent.json", "taxonomy-tag"):
+                dispatch_reserved(journal / "intent.json", lambda: None)
             save_new(journal / "mutation-started.json", canonical({"binding": binding}))
             sync_directory(journal)
             sync_directory(journal.parent)

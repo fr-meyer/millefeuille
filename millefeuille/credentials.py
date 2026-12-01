@@ -239,6 +239,27 @@ class CredentialSession:
             self.close()
             _fail("CREDENTIAL_RUNTIME_UNAVAILABLE")
 
+    def prepare_generation(self):
+        """Pin metadata/FDs once in the owner scope, without stage-secret reads."""
+        try:
+            if (self._closed or _SCOPE.get() is not self
+                    or self._generation_fd is not None):
+                _fail("CREDENTIAL_SCOPE_DENIED")
+            now, mono = self.clock(), self.monotonic()
+            if not _number(now) or not _number(mono):
+                _fail("CREDENTIAL_GENERATION_EXPIRED")
+            self._start(now, mono)
+            self._last_wall, self._last_mono = now, mono
+        except CredentialError:
+            self.close()
+            raise
+
+    def pinned_expiry(self):
+        """Nonsecret actual pinned-generation deadline, never starts/renews it."""
+        if self._metadata is None or self._generation is None:
+            _fail("CREDENTIAL_GENERATION_INCOMPLETE")
+        return self._metadata["expires_at_unix"]
+
     def for_stage(self, stage):
         try:
             return self._for_stage(stage)
@@ -347,16 +368,38 @@ def parsed_stages(args, command):
 
 
 @contextmanager
-def command_credential_scope(args, command):
-    source = credential_source()
+def command_credential_scope(args, command, *, _defer_metadata_pin=False):
+    config_path = getattr(args, "credential_config", None)
+    config = None
+    acquire = False
+    if config_path is not None:
+        from millefeuille.credential_provisioning import load_config, refresh
+
+        config = load_config(config_path)
+        acquire = (command == "process" and bool(getattr(args, "live", False))
+                   and not getattr(args, "status", False)
+                   and getattr(args, "resume_plan", None) is None)
+        if acquire:
+            refresh(config)  # No current owner/projection exists yet; no stage reads.
+    source = "gcp-runtime" if config is not None else credential_source()
+    if (config is None and source == "gcp-runtime" and command == "process"
+            and getattr(args, "live", False) and not getattr(args, "status", False)
+            and getattr(args, "resume_plan", None) is None):
+        _fail("CREDENTIAL_AUTH_CONFIG_REQUIRED")
     if source == "legacy-env":
         yield None
         return
-    session = CredentialSession(os.environ.get("MILLEFEUILLE_CREDENTIAL_RUNTIME_ROOT", DEFAULT_ROOT),
+    session = CredentialSession(config.runtime_root if config is not None else
+                                os.environ.get("MILLEFEUILLE_CREDENTIAL_RUNTIME_ROOT", DEFAULT_ROOT),
                                 library_id=os.environ.get("ZOTERO_LIBRARY_ID", ""),
                                 allowed_stages=parsed_stages(args, command),
-                                ownership_profile=os.environ.get("MILLEFEUILLE_CREDENTIAL_OWNERSHIP_PROFILE", "host-1003"))
+                                ownership_profile=config.ownership_profile if config is not None else
+                                os.environ.get("MILLEFEUILLE_CREDENTIAL_OWNERSHIP_PROFILE", "host-1003"))
     with credential_scope(session):
+        # Pin the fresh generation before other potentially long local startup.
+        # The stopped-six-seed caller performs its original immediate pin itself.
+        if acquire and not _defer_metadata_pin:
+            session.prepare_generation()
         # Existing parsed operation preflights writeback before any provider spend.
         yield session
 
@@ -385,3 +428,95 @@ def native_batch_credential_scope(cfg):
                                 ownership_profile=os.environ.get("MILLEFEUILLE_CREDENTIAL_OWNERSHIP_PROFILE", "host-1003"))
     with credential_scope(session):
         yield session
+
+
+def _native_worker_capability(item_capability, stage=None):
+    """Validate a genuine opaque live actor/thread capability on EVERY access."""
+    from millefeuille.domain.parallel_item_scope import ItemCapability, require_current
+    if type(item_capability) is not ItemCapability:
+        _fail("CREDENTIAL_SCOPE_DENIED")
+    return require_current(credential_stage=stage, capability=item_capability)
+
+
+@contextmanager
+def _borrow_worker_credentials(owner, lock, state, *, item_capability=None):
+    """One generation; no owner view/descriptor is returned to the worker."""
+    import threading
+    from millefeuille.domain.parallel_item_scope import current_capability
+    native = item_capability is not None
+    if native:
+        _native_worker_capability(item_capability)
+    elif current_capability() is not None:
+        _fail("CREDENTIAL_SCOPE_DENIED")  # native code may not drop its capability
+    thread = threading.get_ident()
+    with lock:
+        if (state['closed'] or state['pid'] != os.getpid() or
+                _SCOPE.get() is not None or owner._closed):
+            _fail("CREDENTIAL_SCOPE_DENIED")
+        if native and (state['generation'] is None or
+                       owner._generation != state['generation'] or
+                       owner._generation_fd != state['generation_fd']):
+            _fail("CREDENTIAL_SCOPE_DENIED")
+        state['workers'] += 1
+
+    class WorkerView:
+        def for_stage(self, stage):
+            with lock:
+                if (state['closed'] or state['pid'] != os.getpid() or
+                        threading.get_ident() != thread or _SCOPE.get() is not self or
+                        owner._closed):
+                    _fail("CREDENTIAL_SCOPE_DENIED")
+                if native:
+                    _native_worker_capability(item_capability, stage)
+                elif (current_capability() is not None or
+                      stage not in {'discovery', 'ocr', 'science', 'decisions'}):
+                    _fail("CREDENTIAL_SCOPE_DENIED")
+                if state['generation'] is not None and (
+                        owner._generation != state['generation'] or
+                        owner._generation_fd != state['generation_fd']):
+                    _fail("CREDENTIAL_SCOPE_DENIED")
+                # Existing owner checks generation status, expiry, requested
+                # secret versions and stage allowlist under this same lock.
+                values = owner.for_stage(stage)
+                if state['generation'] is None:
+                    state['generation'] = owner._generation
+                    state['generation_fd'] = owner._generation_fd
+                elif (owner._generation != state['generation'] or
+                      owner._generation_fd != state['generation_fd']):
+                    _fail("CREDENTIAL_SCOPE_DENIED")
+                if native:
+                    _native_worker_capability(item_capability, stage)
+                return values
+
+    token = _SCOPE.set(WorkerView())
+    try:
+        yield
+    finally:
+        _SCOPE.reset(token)
+        with lock:
+            state['workers'] -= 1
+
+
+@contextmanager
+def worker_credential_scopes(owner):
+    """Borrow exactly the existing owner generation, never reopen credentials.
+
+    Legacy capability-free workers keep their old read/science-only allowlist.
+    Native workers MUST carry a genuine ItemCapability, reverified per access;
+    only a native publication capability can reach the owner's writeback stage.
+    """
+    import threading
+    from functools import partial
+    if owner is None or type(owner) is not CredentialSession or _SCOPE.get() is not owner:
+        _fail("CREDENTIAL_SCOPE_DENIED")
+    lock = threading.RLock()
+    state = {'closed': False, 'workers': 0, 'pid': os.getpid(),
+             'generation': owner._generation, 'generation_fd': owner._generation_fd}
+    borrow = partial(_borrow_worker_credentials, owner, lock, state)
+    try:
+        yield borrow
+    finally:
+        with lock:
+            state['closed'] = True
+            if state['workers']:
+                _fail("CREDENTIAL_SCOPE_DENIED")
