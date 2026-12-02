@@ -1362,6 +1362,16 @@ def terminal_barrier(guard, plan, members):
 
 @contextmanager
 def historical_reader_context(guard):
+    if guard.get("campaign_prior") is not None:
+        from millefeuille.domain.retained_native_metadata import historical_sources
+
+        # Source selectors only. Every old consumer independently checks exact
+        # package bytes/native receipt provenance; this grants no effect scope.
+        descriptors = guard["campaign_prior"]["original_reader_descriptors"]
+        if descriptors:
+            with historical_sources(descriptors):
+                yield
+            return
     if guard.get("stopped_terminal_closure") is None:
         yield
         return

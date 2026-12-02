@@ -375,7 +375,11 @@ def _validate(value, custody, current_key, entered):
                     in ("initial-admission", "qualified-science")
                 )
                 for successor in bounded(path, budget):
-                    n.require(str(successor) in original)
+                    native = value.get("campaign_successor_refs", {}).get(
+                        str(successor)
+                    )
+                    n.require(native is not None)
+                    pin(native)
             else:
                 n.require(
                     str(path)
@@ -505,6 +509,11 @@ def _validate(value, custody, current_key, entered):
         # the shared lock through close/fsync AND owner registration.
         n.require(str(paper / "reservation.json") in previous)
         reservation = n.load(paper / "reservation.json")
+        if row.get("source_kind") == "multi":
+            from millefeuille.domain.native_multi_custody import validate_item
+
+            validate_item(value, custody, row, paper, previous)
+            continue
         identity = row["identity"]
         expected = {
             "library_type": "user",
@@ -574,8 +583,17 @@ def _validate(value, custody, current_key, entered):
         if str(manifest) in previous:
             source = n.load(manifest)
             n.require(all(source[name] == item for name, item in reservation.items()))
-            n.require(str(pdf) in previous)
-            n.require(source["source"]["sha256"] == previous[str(pdf)]["sha256"])
+            if (run / "native-science-import.json").exists():
+                from millefeuille.domain.native_science_import import prior
+
+                descriptor, _ = prior(run)
+            else:
+                descriptor = None
+            if descriptor is not None and descriptor["imported_retired_source"]:
+                n.require(str(pdf) not in previous and not pdf.exists())
+            else:
+                n.require(str(pdf) in previous)
+                n.require(source["source"]["sha256"] == previous[str(pdf)]["sha256"])
             n.require(source["source"]["byte_size"] == identity["expected_pdf_size"])
 
 
@@ -1193,8 +1211,14 @@ def _pin_owned(custody, key, record):
     n.require(intent["schema"] == "millefeuille-standalone-retention/v1")
     binding = intent["binding"]
     n.require(binding["run_dir"] == str(run) and binding["item_key"] == key)
-    n.require(binding["source"]["sha256"] == original["sha256"])
-    n.require(str(binding["source"]["byte_size"]) == original["custody"]["size"])
+    if binding.get("source_kind") == "multi":
+        from millefeuille.domain.standalone_retention import source_identity
+
+        source = source_identity(binding, Path(record["path"]))
+    else:
+        source = binding["source"]
+    n.require(source["sha256"] == original["sha256"])
+    n.require(str(source["byte_size"]) == original["custody"]["size"])
     n.require(original["custody"]["nlink"] == "1")
     n.require(set(intent["files"]) == paths)
     _receipt(intent["cloud_readback"], binding)
@@ -1304,7 +1328,8 @@ def _retiring_parallel(value, custody, entered, key, run):
                 n.require(record["sha256"] == reference["sha256"])
                 additions[record["path"]] = record
     originals = {str(p): ref(p) for p in paths}
-    n.require(len(originals) == 2)
+    n.require(2 <= len(originals) <= 128)
+    n.require(set(originals) == {str(path) for path in paths})
     marker = Path(value["events"]) / (key + "-retirement-in-progress.json")
     n.require(not os.path.lexists(marker))  # Orphan is a typed hold, not retry.
     journal = {
@@ -1336,10 +1361,22 @@ def _retiring_parallel(value, custody, entered, key, run):
                 n.require(custody[key][path] == record)
             else:
                 custody[key][path] = record
-        n.require(
-            custody[key][str(paper / "source.pdf")]
-            == originals[str(paper / "source.pdf")]
-        )
+        if reservation.get("source_kind") == "multi":
+            selected_source_paths = [
+                path
+                for path in originals
+                if str(Path(path).relative_to(paper)).startswith(
+                    ("members/", "source-pack/")
+                )
+            ]
+            n.require(selected_source_paths)
+            for source_path in selected_source_paths:
+                n.require(custody[key].get(source_path) == originals[source_path])
+        else:
+            n.require(
+                custody[key][str(paper / "source.pdf")]
+                == originals[str(paper / "source.pdf")]
+            )
         for path, original in originals.items():
             n.require(attributes(n.safe_path(path).lstat()) == original["custody"])
         custody.retirements[key] = transition
@@ -1560,6 +1597,11 @@ def publishing(value, custody, entered, key, path, *, taxonomy=None):
 
 
 def _producer_path_kind(paper, path):
+    from millefeuille.domain.native_multi_custody import kind
+
+    multi = kind(paper, path)
+    if multi is not None:
+        return multi
     if path == paper:
         return "initial-paper"
     if path.parent == paper and path.name in {
@@ -1592,6 +1634,10 @@ def _producer_record(value, custody, key, path):
     n.require(journal["row"] == row)
     paper = Path(config["output_dir"]) / ("user-" + config["library_id"] + "-" + key)
     n.require(journal["kind"] == _producer_path_kind(paper, path))
+    if journal["kind"].startswith("multi-"):
+        from millefeuille.domain.native_multi_custody import check_path
+
+        check_path(row, paper, path, journal["kind"])
     n.require(journal["stage"] == "intake" and journal["epoch"])
     # These are immutable authenticated native facts captured by the live mint.
     for name in ("effect_proof", "ownership"):
@@ -1629,7 +1675,18 @@ def _pin_producer(value, custody, key, path):
     path = n.safe_path(path)
     journal = _producer_record(value, custody, key, path)
     n.require(journal["kind"] != "initial-paper")
-    _producer_file(path)
+    if journal["kind"] == "multi-source-pack":
+        if path.exists():
+            info = path.lstat()
+            n.require(stat.S_ISDIR(info.st_mode) and not path.is_symlink())
+            n.require(
+                info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) & 0o022 == 0
+            )
+    elif journal["kind"] == "multi-source-directory":
+        if path.exists():
+            _producer_directory(path)
+    else:
+        _producer_file(path)
 
 
 def _pin_initializing_paper(value, custody, row, paper):
@@ -1701,6 +1758,10 @@ def _publishing_parallel(value, custody, entered, key, path):
     validate(value, custody, key, entered)
     n.require(not os.path.lexists(path))
     row = next(row for row in value["rows"] if row["item_key"] == key)
+    if kind.startswith("multi-"):
+        from millefeuille.domain.native_multi_custody import check_path
+
+        check_path(row, paper, path, kind)
     actor_path = Path(value["events"]) / (key + "-start.json")
     actor_ref = ref(actor_path)
     name = key + "-source-producer-" + n.sha(str(path).encode())[:24] + ".json"
@@ -1759,6 +1820,12 @@ def _publishing_parallel(value, custody, entered, key, path):
             ):
                 additions[str(file)] = ref(file)
             n.require(n.load(run / "01-download-started.json") == reservation)
+        elif kind.startswith("multi-"):
+            from millefeuille.domain.native_multi_custody import (
+                additions as multi_additions,
+            )
+
+            additions = multi_additions(row, paper, path, kind)
         else:
             identity = row["identity"] if kind == "source.pdf" else None
             additions[str(path)] = ref(path, identity)
@@ -1766,10 +1833,28 @@ def _publishing_parallel(value, custody, entered, key, path):
                 manifest = n.load(path)
                 n.require(manifest["item_key"] == key)
                 n.require(str(manifest["library_id"]) == config["library_id"])
-                n.require(
-                    manifest["source"]["sha256"]
-                    == custody[key][str(paper / "source.pdf")]["sha256"]
-                )
+                if (
+                    paper
+                    / "runs"
+                    / n.load(paper / "reservation.json")["run_id"]
+                    / "native-science-import.json"
+                ).exists():
+                    from millefeuille.domain.native_science_import import prior
+
+                    descriptor, _ = prior(paper / "runs" / manifest["run_id"])
+                else:
+                    descriptor = None
+                if row.get("source_kind") == "multi":
+                    from millefeuille.domain.native_multi_custody import validate_item
+
+                    validate_item(value, custody, row, paper, custody[key])
+                elif descriptor is not None and descriptor["imported_retired_source"]:
+                    n.require(not (paper / "source.pdf").exists())
+                else:
+                    n.require(
+                        manifest["source"]["sha256"]
+                        == custody[key][str(paper / "source.pdf")]["sha256"]
+                    )
             if kind == "01-download-started.json":
                 n.require(n.load(path) == n.load(paper / "reservation.json"))
         # Metadata recheck and committed-reference registration are the only
@@ -2190,8 +2275,14 @@ def _pin_native_retired(record):
     )
     binding = verify_native_epoch_completed_retention(record["run_dir"])
     n.require(binding["native_binding"] == record["native_binding"])
-    n.require(original["sha256"] == binding["source"]["sha256"])
-    n.require(original["custody"]["size"] == str(binding["source"]["byte_size"]))
+    if binding.get("source_kind") == "multi":
+        from millefeuille.domain.standalone_retention import source_identity
+
+        source = source_identity(binding, Path(record["path"]))
+    else:
+        source = binding["source"]
+    n.require(original["sha256"] == source["sha256"])
+    n.require(original["custody"]["size"] == str(source["byte_size"]))
     n.require(original["custody"]["nlink"] == "1")
     run = Path(record["run_dir"])
     n.require(

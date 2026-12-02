@@ -17,6 +17,10 @@ from millefeuille.domain.final_durability import publish, reserve
 
 def project(run_dir, *, revision=0):
     run = safe_path(run_dir)
+    if not revision and (run / "native-science-import.json").exists():
+        from millefeuille.domain.native_science_import import evidence
+
+        return evidence(run)
     if (run / "multi-intake.json").exists():
         from millefeuille.domain.multi_pdf_science import project as multi_project
 

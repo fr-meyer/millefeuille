@@ -978,11 +978,11 @@ def execute_selected(
         else:
             from millefeuille.domain.pipeline_guards import marker_identity
 
-            n.require(
-                marker_identity(root / "PAUSE") == campaign.observation.plan["pause"]
-            )
-            if Path(config["shared_stop"]) != root / "PAUSE":
-                check_pause(Path(config["shared_stop"]))
+            # The old root remains separately locked/read-only. Its PAUSE is
+            # never moved to the NEW campaign or exempted there.
+            campaign.revalidate()
+            check_pause(root / "PAUSE")
+            check_pause(Path(config["shared_stop"]))
     else:
         from millefeuille.domain.ordinary_continue import current_scope
 
@@ -993,7 +993,7 @@ def execute_selected(
             store,
             args.concurrency,
             1,
-            ignore_pause=campaign is not None and campaign.observation is not None,
+            ignore_pause=False,
         )
     else:
         # Only this reconciled old stop is exempt during read-only disk preflight.

@@ -673,6 +673,19 @@ def check_download(value):
 
 
 def compare_selected(observed, frozen, *, tag, library):
+    if (
+        observed.get("selection_mode") == "explicit-scope"
+        or frozen.get("selection_mode") == "explicit-scope"
+    ):
+        n.require(
+            tag is None
+            and observed.get("selection_mode")
+            == frozen.get("selection_mode")
+            == "explicit-scope"
+        )
+        from millefeuille.domain.paper_intake import compare_explicit_selected
+
+        return compare_explicit_selected(observed, frozen, library=library)
     from millefeuille.domain.tag_selection import children_records, ordinary_bindings
 
     n.require(

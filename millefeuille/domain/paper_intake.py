@@ -593,7 +593,27 @@ def retained_papers(args):
         )
         from millefeuille.domain.batch_retry import retained_allowed
 
-        return retained_allowed(paths, args)
+        paths = retained_allowed(paths, args)
+        from millefeuille.domain.parallel_item_scope import (
+            current_capability,
+            require_current,
+        )
+
+        if current_capability() is not None:
+            from millefeuille.domain.native_full_scope_campaign import current_campaign
+
+            campaign = current_campaign(require_current(role="discovery"))
+            if campaign is not None:
+                # A live opaque proof + BOTH owners, never an on-disk plan,
+                # permits only the proven predecessor paper to stay read-only.
+                original = (
+                    campaign.dispositions[args.item_key]
+                    .get("assessment", {})
+                    .get("original_adoption")
+                )
+                allowed = None if original is None else Path(original["paper"])
+                paths = [path for path in paths if path != allowed]
+        return paths
     return []
 
 
@@ -894,11 +914,38 @@ def extract_and_analyze(args):
 
             pdf = read_original(paper / "source.pdf")
         else:
-            pdf = asyncio.run(
-                _get(
-                    f"{base}/items/{attachment_key}/file", secret, cap=PDF_CAP, pdf=True
+            original_source = None
+            if explicit_row is not None:
+                from millefeuille.domain.native_full_scope_campaign import (
+                    current_campaign,
                 )
-            )
+                from millefeuille.domain.parallel_item_scope import require_current
+
+                campaign = current_campaign(require_current(paper))
+                if campaign is not None:
+                    assessment = campaign.dispositions[key].get("assessment", {})
+                    from millefeuille.domain.ordinary_held_boundary import FIRST_OCR
+
+                    if assessment.get("kind") == FIRST_OCR:
+                        original_source = assessment["source"]
+                        from millefeuille.domain.ordinary_retained import pin
+
+                        pin(original_source)
+                        pdf = native.read_bytes(Path(original_source["path"]), PDF_CAP)
+                        if native.sha(pdf) != original_source["sha256"]:
+                            raise ProcessError(
+                                "Retained source changed before first OCR"
+                            )
+                        pin(original_source)
+            if original_source is None:
+                pdf = asyncio.run(
+                    _get(
+                        f"{base}/items/{attachment_key}/file",
+                        secret,
+                        cap=PDF_CAP,
+                        pdf=True,
+                    )
+                )
         invalid_pdf_header = not pdf.startswith(b"%PDF-")
         if (
             len(pdf) != pdf_identity["byte_size"]
@@ -942,6 +989,14 @@ def extract_and_analyze(args):
                         "selection_ref": f"runs/{run_id}/00-selected.json",
                     },
                     "verification": "download-size-and-md5-match-fresh-zotero-metadata",
+                    **(
+                        {
+                            "native_original_source": original_source,
+                            "source_admission": "original-first-ocr-no-retransmission",
+                        }
+                        if original_source is not None
+                        else {}
+                    ),
                 },
             )
         if chunk_resume:

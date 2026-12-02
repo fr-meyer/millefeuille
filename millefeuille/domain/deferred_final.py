@@ -17,6 +17,10 @@ def _sha(path):
 
 
 def _science_evidence(run, *, completed_reader_pins=None):
+    if (run / "native-science-import.json").exists():
+        from millefeuille.domain.native_science_import import science_evidence
+
+        return science_evidence(run)
     if (run / "multi-intake.json").exists():
         from millefeuille.domain.multi_pdf_science import science_evidence
 

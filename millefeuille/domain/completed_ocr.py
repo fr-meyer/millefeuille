@@ -1,5 +1,7 @@
 """Read-only canonical OCR evidence, never a fallback or dispatch authority."""
 
+from pathlib import Path
+
 from millefeuille.domain import standalone_writeback as n
 
 NAMES = {
@@ -23,6 +25,11 @@ def resolve(run, *, record=None):
     Stored immutable policy refs replace transient configuration for reading.
     No deadline observation, reservation, refund or dispatch occurs here.
     """
+    if (Path(run) / "native-science-import.json").exists():
+        from millefeuille.domain.native_science_import import prior
+
+        _, original_run = prior(Path(run))
+        return resolve(original_run, record=record)
     run = n.safe_path(run)
     if (run / "multi-intake.json").exists():
         from millefeuille.domain.multi_pdf_intake import (

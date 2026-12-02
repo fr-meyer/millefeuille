@@ -63,6 +63,12 @@ def science_checkpoint(reference, row, config, producer_source):
     sealed = checked(reference)
     native_root = Path(sealed["run_dir"]) / "parallel-native"
     metadata = None
+    if (
+        Path(sealed["run_dir"]) / "native-science-import.json"
+    ).exists() and not native_root.exists():
+        from millefeuille.domain.native_science_import import checkpoint
+
+        return checkpoint(reference, row, config)
     if native_root.exists():
         from millefeuille.domain.ordinary_seeded_prefix_resume import science_metadata
 

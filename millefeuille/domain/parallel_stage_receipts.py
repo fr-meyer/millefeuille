@@ -48,6 +48,25 @@ def checked(reference):
     return read_role(reference)
 
 
+def lifecycle_fence(config, key, intent):
+    """Original modes stay strict; explicit mode verifies append-only successor."""
+    if config.get("selection_mode") == "explicit-scope":
+        from millefeuille.domain.native_full_scope_campaign import effective_fence
+
+        value, refs = effective_fence(config, key, intent)
+        for reference in refs:
+            checked(reference)
+        return value
+    path = (
+        Path(config["taxonomy_store"])
+        / "paper-lifecycle-ownership"
+        / (config["library_id"] + "-" + key + ".json")
+    )
+    value = n.load(path)
+    n.require(value["authority_sha256"] == intent["sha256"])
+    return value
+
+
 def checked_source(pins, source_root):
     from millefeuille.domain.deferred_final import _sha
 
@@ -211,6 +230,15 @@ def science_binding_source(
             else "explicit-frozen-science-producer",
             "source_root": str(n.safe_path(source)),
         }
+    imported_run = Path(science["run_dir"])
+    if (imported_run / "native-science-import.json").exists():
+        from millefeuille.domain.native_science_import import prior
+
+        imported, _ = prior(imported_run)
+        provenance = {
+            "kind": "native-prior-science-import-not-new-execution",
+            "prior_science_receipt": imported["checkpoint"]["science_receipt"],
+        }
     return science, {
         **provenance,
         "science_receipt": science_reference,
@@ -295,6 +323,14 @@ def bind(
             manifest=_ref(run.parent.parent / "manifest.json"),
             selected=_ref(run / "00-selected.json"),
         )
+    if (run / "native-science-import.json").exists():
+        from millefeuille.domain.native_science_import import prior
+
+        descriptor, _ = prior(run)
+        value["scientific_origin"] = descriptor["checkpoint"]["science_receipt"]
+        value["new_scientific_execution"] = False
+        if descriptor["imported_retired_source"]:
+            value["imported_retired_source"] = _ref(run / "native-science-import.json")
     if completed_checkpoint is not None:
         value["completed_checkpoint"] = completed_checkpoint
     subject = {"science": science_reference}
@@ -324,6 +360,23 @@ def verify_binding(reference):
     checked(value["original_intent"])
     checked(value["selection"])
     checked(value["reservation"])
+    if value.get("imported_retired_source") is not None:
+        from millefeuille.domain.native_science_import import prior
+
+        imported, _ = prior(n.safe_path(value["run_dir"]))
+        n.require(imported["imported_retired_source"] is True)
+        n.require(
+            value["imported_retired_source"]
+            == _ref(Path(value["run_dir"]) / "native-science-import.json")
+        )
+    if value.get("scientific_origin") is not None:
+        from millefeuille.domain.native_science_import import prior
+
+        imported, _ = prior(n.safe_path(value["run_dir"]))
+        n.require(
+            value["scientific_origin"] == imported["checkpoint"]["science_receipt"]
+        )
+        n.require(value["new_scientific_execution"] is False)
     checkpoint = value.get("completed_checkpoint")
     science, _ = science_binding_source(
         value["science_receipt"],
@@ -741,12 +794,21 @@ def checkpoint(science_reference, row, config, producer_source):
         n.require(n.load(run / "00-selected.json") == row["selected"])
         n.require(normalized_selection(row) == load_scope(run).selection)
     else:
-        compare_selected(
-            row["selected"],
-            n.load(run / "00-selected.json"),
-            tag=config["tag"],
-            library=config["library_id"],
-        )
+        if config.get("selection_mode") == "explicit-scope":
+            from millefeuille.domain.paper_intake import compare_explicit_selected
+
+            compare_explicit_selected(
+                row["selected"],
+                n.load(run / "00-selected.json"),
+                library=config["library_id"],
+            )
+        else:
+            compare_selected(
+                row["selected"],
+                n.load(run / "00-selected.json"),
+                tag=config["tag"],
+                library=config["library_id"],
+            )
     roots = list(_native_entries(run / "parallel-native"))
     # Multiple explicitly admitted pass recipes need an explicit predecessor
     # selector. Never infer newest by mtime/directory order or overwrite history.
@@ -1197,7 +1259,10 @@ def _effect_record(reference):
         checked(value["fence"]) == n.load(fence)
         and value["fence"]["path"] == str(fence)
     )
-    n.require(n.load(fence)["authority_sha256"] == value["intent"]["sha256"])
+    n.require(
+        lifecycle_fence(guard["config"], key, value["intent"])["authority_sha256"]
+        == value["intent"]["sha256"]
+    )
     n.require(
         paper
         == Path(intent["output_dir"]) / ("user-" + intent["library_id"] + "-" + key)
@@ -1421,6 +1486,7 @@ def verify_item_effect_scope(proof_path, proof_sha256):
         key in producer.entered
         and (key not in producer.custody.frozen or admitted is not None)
     )
+    lifecycle_fence(guard["config"], key, guard["config"]["invocation_intent"])
     n.require(key not in producer.custody.failed)
     # Baseline plus ONLY native verified own CAS/tombstone successors. This
     # validator never calls admit_path and so cannot recursively mint authority.
@@ -1826,6 +1892,7 @@ def _verify_intake_effect_scope(reference):
                 admitted["admission"]["path"], admitted["admission"]["sha256"]
             )
         )
+    lifecycle_fence(config, key, config["invocation_intent"])
     n.require(key not in producer.custody.failed)
     n.require(key not in producer.custody.frozen or admitted is not None)
     n.require(
@@ -2097,7 +2164,11 @@ def _epoch_task_record(reference):
         / (config["library_id"] + "-" + key + ".json")
     )
     n.require(value["fence"]["path"] == str(fence))
-    n.require(checked(value["fence"])["authority_sha256"] == value["intent"]["sha256"])
+    checked(value["fence"])
+    n.require(
+        lifecycle_fence(config, key, value["intent"])["authority_sha256"]
+        == value["intent"]["sha256"]
+    )
     n.require(checked(value["recipe"])["original_intent"] == value["intent"])
     if value.get("credential_epoch") is not None:
         from millefeuille.domain.native_credential_epochs import verify_epoch
@@ -2345,7 +2416,12 @@ def _verify_stage_evidence(value):
         )
         n.require(
             value["next_stage"]
-            == (None if binding.get("completed_checkpoint") is not None else "retain")
+            == (
+                None
+                if binding.get("completed_checkpoint") is not None
+                or binding.get("imported_retired_source") is not None
+                else "retain"
+            )
         )
     elif stage == "retain":
         local = verify_native_epoch_completed_retention(binding["run_dir"])

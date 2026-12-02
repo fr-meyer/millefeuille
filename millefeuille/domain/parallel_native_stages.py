@@ -137,7 +137,18 @@ async def publish_native(
     verify_multi_snapshot(value["manifest"], value["selected"], before_note)
     save(directory / "before-note.json", before_note)
     provider_admission(c["run"], store)
-    result = await note_post_native(render_reference, review_reference, directory)
+    if (c["run"] / "native-science-import.json").exists():
+        from millefeuille.domain.native_science_import import prior
+
+        descriptor, _ = prior(c["run"])
+    else:
+        descriptor = None
+    if descriptor is not None and descriptor["imported_retired_source"]:
+        from millefeuille.domain.native_prior_note_update import execute
+
+        result = await execute(render_reference, review_reference, directory)
+    else:
+        result = await note_post_native(render_reference, review_reference, directory)
     n.require(result["status"] == "written-verified")
     save(directory / "note-result.json", result)
     after_note = await tags.fresh_snapshot(c["key"], c["library"], "user")
@@ -681,6 +692,49 @@ class ExactItemWriter:
             )
         n.require(response.status_code == 200)
         return n.parse(response.content), response.headers
+
+    async def update_prior_note(self, note_key, *, expected_version):
+        """Closed exact-target note CAS; no caller-selected body, URL or retry."""
+        from millefeuille.domain.native_prior_note_update import original
+        from millefeuille.domain.pipeline_receipts import admission_records
+
+        timeout = self.__admit("note")
+        c = self.__context
+        prior = original(c["run"])
+        n.require(not self.__post_started and note_key == prior["key"])
+        n.require(expected_version == prior["version"])
+        path = self.__directory / "standalone-writeback-NOTE.json"
+        intent = n.load(path)
+        n.require(intent["schema"] == "millefeuille-native-prior-note-update/v1")
+        n.require(
+            intent["render"] == self.__render and intent["review"] == self.__review
+        )
+        n.require(
+            intent["note_key"] == note_key
+            and intent["expected_note_version"] == expected_version
+        )
+        n.require(
+            intent["payload"] == c["payload"][0] and intent["create_note"] is False
+        )
+        before = journal.checked(intent["before"])
+        actual = next(child for child in before["children"] if child["key"] == note_key)
+        n.require(
+            actual["data"] == prior["data"] and actual["version"] == expected_version
+        )
+        records = admission_records(path)
+        n.require(records and records[-1]["state"] == "DISPATCH_RESERVED")
+        n.require(sum(r["state"] == "DISPATCH_RESERVED" for r in records) == 1)
+        self.__post_started = True
+        async with asyncio.timeout(timeout):
+            response = await self.__client.patch(
+                "https://api.zotero.org/users/" + c["library"] + "/items/" + note_key,
+                json={"note": c["payload"][0]["note"]},
+                headers={"If-Unmodified-Since-Version": str(expected_version)},
+            )
+        n.require(response.status_code == 204)
+        version = int(response.headers["Last-Modified-Version"])
+        n.require(version > expected_version)
+        return {"status": 204, "note_key": note_key, "last_modified_version": version}
 
     async def patch_tags(self, tags, *, expected_version):
         from millefeuille.domain import clean_inventory, clean_taxonomy
@@ -1537,6 +1591,23 @@ class NativeStageDriver:
             from millefeuille.domain.multi_pdf_intake import execute_native_intake
 
             return execute_native_intake(row, args)
+        from millefeuille.domain.native_full_scope_campaign import current_campaign
+        from millefeuille.domain.parallel_item_scope import require_current
+
+        paper = Path(args.output_dir) / (
+            "user-"
+            + self.producer.value["config"]["library_id"]
+            + "-"
+            + row["item_key"]
+        )
+        campaign = current_campaign(require_current(paper))
+        if (
+            campaign is not None
+            and campaign.dispositions[row["item_key"]]["kind"] == "qualified-science"
+        ):
+            from millefeuille.domain.native_science_import import execute
+
+            return execute(args, row, campaign)
         from millefeuille.domain.paper_intake import extract_and_analyze
 
         return extract_and_analyze(args)
@@ -1546,7 +1617,19 @@ class NativeStageDriver:
         binding = journal.verify_binding(value["binding"])
         n.require(value["item_key"] == row["item_key"] and value["next_stage"] is None)
         reused = binding.get("completed_checkpoint") is not None
-        if value["stage"] == "readback" and reused:
+        if (
+            value["stage"] == "readback"
+            and binding.get("imported_retired_source") is not None
+        ):
+            from millefeuille.domain.native_science_import import prior
+
+            descriptor, _ = prior(Path(binding["run_dir"]))
+            n.require(descriptor["imported_retired_source"] is True)
+            n.require(
+                not (Path(binding["run_dir"]).parent.parent / "source.pdf").exists()
+            )
+            readback = value
+        elif value["stage"] == "readback" and reused:
             from millefeuille.domain.ordinary_mixed_resume import (
                 verify_completed_checkpoint,
             )
@@ -1586,7 +1669,8 @@ class NativeStageDriver:
             "note_publication_verified": True,
             "final_classification_verified": True,
             "no_local_pdf_verified": True,
-            "science_reused_without_replay": reused,
+            "science_reused_without_replay": reused
+            or (Path(binding["run_dir"]) / "native-science-import.json").exists(),
             "final_epoch": rendered["epoch"],
             "legacy_producer_witness": False,
             "execution_authority": False,
@@ -1868,6 +1952,7 @@ class NativeStageDriver:
                 next_stage = (
                     None
                     if binding.get("completed_checkpoint") is not None
+                    or binding.get("imported_retired_source") is not None
                     else "retain"
                 )
             elif stage == "retain":
@@ -1909,7 +1994,11 @@ def epoch_retention_witness(readback_reference, directory):
     destination = n.safe_path(directory) / "epoch-retention-witness.json"
     n.require(not destination.exists())
     native = journal.verify_binding(observed["binding"])
-    manifest = journal.checked(native["manifest"])
+    manifest = journal.checked(
+        native.get(
+            "manifest", _ref(Path(native["run_dir"]).parent.parent / "manifest.json")
+        )
+    )
     chain = {
         "schema": "millefeuille-native-epoch-canonical-retention-chain/v1",
         "native_binding": observed["binding"],
@@ -2219,7 +2308,11 @@ def verify_native_publication(publication_reference):
     note_intent = root / "standalone-writeback-NOTE.json"
     n.require(note_intent.exists())
     intent = journal.checked(_ref(note_intent))
-    if intent["status"] == "mutation-intent":
+    if intent["status"] == "prior-note-cas-intent":
+        from millefeuille.domain.native_prior_note_update import verify
+
+        n.require(verify(root, context) == value["note_key"])
+    elif intent["status"] == "mutation-intent":
         records = admission_records(note_intent)
         n.require(records and records[-1]["state"] == "DISPATCH_RESERVED")
         ack = journal.checked(_ref(root / "standalone-writeback-NOTE-ack.json"))
@@ -2266,9 +2359,13 @@ def epoch_retention_local(witness):
     native = journal.verify_binding(binding_ref)
     run = n.safe_path(native["run_dir"])
     _retained_paper = run.parent.parent
-    manifest = journal.checked(native["manifest"])
+    manifest = journal.checked(
+        native.get(
+            "manifest", _ref(Path(native["run_dir"]).parent.parent / "manifest.json")
+        )
+    )
     reservation = journal.checked(native["reservation"])
-    selected = journal.checked(native["selected"])
+    selected = journal.checked(native.get("selected", _ref(run / "00-selected.json")))
     science = journal.checked(native["science_receipt"])
     n.require(
         chain["schema"] == "millefeuille-native-epoch-canonical-retention-chain/v1"

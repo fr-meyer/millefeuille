@@ -10,7 +10,6 @@ from __future__ import annotations
 from contextlib import ExitStack
 import copy
 from dataclasses import dataclass
-import os
 from pathlib import Path
 
 from millefeuille.domain import standalone_writeback as n
@@ -109,7 +108,13 @@ def effective_fence(config, key, intent_ref):
     expected = {
         **old,
         "authority_sha256": intent_ref["sha256"],
-        "policy": authority["execution_policy"],
+        "output_dir": authority["output_dir"],
+        "policy": {
+            "concurrency": authority["concurrency"],
+            "max_revision_rounds": authority["max_revision_rounds"],
+            "selected_keys": authority["keys"],
+            "max_papers": len(authority["keys"]),
+        },
     }
     _need(
         record["successor"] == expected
@@ -181,7 +186,6 @@ def _native_observation(args, library, roots, owner_fd, terminal):
     """
     from millefeuille.domain import ordinary_nested_binding_resume as nested
     from millefeuille.domain.ordinary_batch import declared_roots
-    from millefeuille.domain.ordinary_terminal_result_resume import observe
 
     ref, result, intent, selected = terminal
     previous = Path(ref["path"]).parent
@@ -192,8 +196,8 @@ def _native_observation(args, library, roots, owner_fd, terminal):
         setattr(old, name, copy.deepcopy(value))
     old.output_dir = Path(intent["output_dir"])
     _need(
-        old.output_dir == Path(args.output_dir),
-        "Qualify original lineage at its real current root; do not move output",
+        old.output_dir != Path(args.output_dir),
+        "Explicit campaign requires a distinct successor root; preserve original root",
     )
     old.taxonomy_store = Path(intent["taxonomy_store"])
     old.max_items = intent["max_items"]
@@ -218,11 +222,11 @@ def _native_observation(args, library, roots, owner_fd, terminal):
         "Current command omitted original retained roots",
     )
     _need(
-        declared_roots(old, library) == intent["roots"],
+        set(intent["roots"]) <= set(declared_roots(old, library)),
         "Original native retained-root set changed",
     )
     nested.prepare_inputs(old)
-    observation = observe(old, library, intent["roots"], root_owner_fd=owner_fd)
+    observation = nested.observe(old, library, intent["roots"], root_owner_fd=owner_fd)
     _need(
         observation.plan["terminal_recovery"]["facts"]["result"]["path"] == ref["path"],
         "Native observation qualified a different current terminal result",
@@ -243,11 +247,15 @@ class Campaign:
     dispositions: dict
     consumed: bool = False
     prepared: bool = False
+    successor_owner_fd: int | None = None
+    adoption: dict | None = None
+    intent_ref: dict | None = None
+    selection_ref: dict | None = None
 
     def revalidate(self):
         from millefeuille.domain.ordinary_stopped_terminal import revalidate
 
-        _need(not self.consumed, "Native campaign birth already consumed")
+        # Revalidation remains mandatory after birth while BOTH owners live.
         _scope(self.scope)
         for ref in self.refs:
             read_reference(ref)
@@ -275,20 +283,10 @@ class Campaign:
         # A completed historical receipt must never seed a NEW epoch as
         # completed-preserved. Its scientific-only import needs the native
         # source/retired-custody bridge, not a rewritten receipt mode.
-        return {
-            k: copy.deepcopy(v)
-            for k, v in self.observation.plan["checkpoints"].items()
-            if v.get("mode") != "completed-preserved"
-        }
+        return {}  # Imported science enters through the SAME claimed intake producer.
 
     def downloads(self):
-        if self.observation is None:
-            return {}
-        return {
-            k: copy.deepcopy(v)
-            for k, v in self.observation.plan["adopted"].items()
-            if self.dispositions.get(k, {}).get("kind") == "qualified-science"
-        }
+        return {}  # No old paper/run is reopened for writes.
 
     def prior_payload(self):
         return {
@@ -302,50 +300,53 @@ class Campaign:
             if self.observation is None
             else self.observation.plan["intent"],
             "dispositions": copy.deepcopy(self.dispositions),
+            "held_adoption": self.adoption,
+            "original_reader_descriptors": []
+            if self.observation is None
+            else copy.deepcopy(
+                self.observation.plan["terminal_recovery"]["facts"][
+                    "reader_descriptors"
+                ]
+            ),
             "original_selection_reinterpreted": False,
+            "current_epoch_acceptance_from_prior_publication": False,
             "execution_authority": False,
         }
 
     def birth(self, invocation, intent_ref, rows, config):
-        """Fence qualified first admission/science, preserving old UNKNOWN fences.
-
-        Per-item old fence values are journalled before replacement. This is
-        called exactly once while the same native root owner remains locked.
-        No historical report or callback provided by the dataset can call it.
-        """
-        from millefeuille.domain import ordinary_stopped_terminal as stopped
-        from millefeuille.domain.ordinary_retained import ref
+        """Append a new campaign under two real owners; never mutate predecessor."""
+        from millefeuille.domain.ordinary_batch import native_root_lock_identity
         from millefeuille.domain.pipeline_guards import fence
 
-        _need(
-            self.prepared and not self.consumed,
-            "Native pre-effect qualification required",
-        )
-        _scope(self.scope)
-        for prior_ref in self.refs:
-            read_reference(prior_ref)
-        if self.observation is not None:
-            stopped._lock(self.root_owner_fd, Path(config["output_dir"]))
+        self.revalidate()
+        _need(not self.consumed, "Native campaign already born")
         authority = read_reference(intent_ref)
-        _need(
-            authority["selection_mode"] == "explicit-scope"
-            and authority["scope_manifest"] == self.scope["input_ref"],
-            "Unbound explicit intent",
-        )
-        prior = self.prior_payload()
-        n.save_new(invocation / "prior-provenance.json", prior)
-        journal = invocation / "lifecycle-successors"
-        journal.mkdir(mode=0o700)
+        self.intent_ref, self.selection_ref = intent_ref, authority["selection"]
+        native_root_lock_identity(self.successor_owner_fd, Path(config["output_dir"]))
+        if self.observation is not None:
+            from millefeuille.domain.ordinary_held_boundary import adopt_held_boundaries
+
+            self.adoption = adopt_held_boundaries(
+                self.observation,
+                successor_intent=intent_ref,
+                successor_selection=self.selection_ref,
+                successor_root_owner_fd=self.successor_owner_fd,
+            )
+        n.save_new(invocation / "prior-provenance.json", self.prior_payload())
+        policy = {
+            "concurrency": authority["concurrency"],
+            "max_revision_rounds": config["max_revision_rounds"],
+            "selected_keys": authority["keys"],
+            "max_papers": len(rows),
+        }
         store = Path(config["taxonomy_store"])
         old_fences = {} if self.observation is None else self.observation.plan["fences"]
-        active = {
-            k
-            for k, d in self.dispositions.items()
-            if d["kind"] in ("initial-admission", "qualified-science")
-        }
         for row in rows:
             key = row["item_key"]
-            if key not in active:
+            if self.dispositions[key]["kind"] not in (
+                "initial-admission",
+                "qualified-science",
+            ):
                 continue
             path = (
                 store
@@ -353,30 +354,27 @@ class Campaign:
                 / (config["library_id"] + "-" + key + ".json")
             )
             if key not in old_fences:
-                fence(
-                    store,
-                    Path(intent_ref["path"]),
-                    [key],
-                    authority["execution_policy"],
-                )
+                _need(not path.exists(), "Unqualified existing lifecycle fence")
+                fence(store, Path(intent_ref["path"]), [key], policy)
                 continue
-            expected = old_fences[key]
-            _need(ref(path) == expected, "Original native lifecycle fence changed")
+            from millefeuille.domain.ordinary_retained import pin
+
+            pin(old_fences[key])
             old = n.load(path)
             _need(
-                old["authority_sha256"] == self.observation.plan["intent"]["sha256"]
-                and old["output_dir"] == config["output_dir"],
-                "Prior lifecycle authority mismatch",
+                old["authority_sha256"] == self.observation.plan["intent"]["sha256"],
+                "Prior lifecycle authority changed",
             )
             successor = {
                 **old,
                 "authority_sha256": intent_ref["sha256"],
-                "policy": authority["execution_policy"],
+                "output_dir": config["output_dir"],
+                "policy": policy,
             }
             receipt = {
                 "schema": "millefeuille-native-campaign-fence-successor/v1",
                 "item_key": key,
-                "original": expected,
+                "original": reference(path),
                 "previous_value": old,
                 "successor": successor,
                 "campaign_prior": reference(invocation / "prior-provenance.json"),
@@ -385,75 +383,92 @@ class Campaign:
                     "facts"
                 ]["result"],
             }
-            n.save_new(journal / (key + ".json"), receipt)
-            successor_dir = path.parent / (path.stem + ".successors")
-            successor_dir.mkdir(mode=0o700, exist_ok=True)
+            directory = path.parent / (path.stem + ".successors")
+            directory.mkdir(mode=0o700, exist_ok=True)
             _need(
-                not list(successor_dir.iterdir()),
-                "Existing lifecycle successor requires native reconciliation",
+                not list(directory.iterdir()),
+                "Existing successor requires native reconciliation",
             )
-            n.save_new(successor_dir / (expected["sha256"] + ".json"), receipt)
-        if self.observation is not None:
-            from millefeuille.domain.pipeline_guards import marker_identity
-
-            pause = Path(config["output_dir"]) / "PAUSE"
-            expected_pause = self.observation.plan["pause"]
-            _need(
-                marker_identity(pause) == expected_pause, "Original exact pause changed"
-            )
-            os.rename(pause, invocation / "original-PAUSE")
-            n.save_new(
-                invocation / "pause-handoff.json",
-                {
-                    "schema": "millefeuille-native-campaign-pause-handoff/v1",
-                    "original": expected_pause,
-                    "archived": ref(invocation / "original-PAUSE"),
-                    "intent": intent_ref,
-                    "prior": reference(invocation / "prior-provenance.json"),
-                },
-            )
+            n.save_new(directory / (old_fences[key]["sha256"] + ".json"), receipt)
         self.consumed = True
-        return prior
+        _CAMPAIGNS[intent_ref["path"]] = self
 
     def decorate_guard(self, guard, custody, entered):
-        """Native current custody, not reclassification of the original guard."""
-        from millefeuille.domain.ordinary_retained import ref
-
-        passive = self.passive_items()
         guard["campaign_prior"] = self.prior_payload()
-        guard["campaign_passive"] = sorted(passive)
+        guard["campaign_passive"] = sorted(self.passive_items())
         guard["campaign_passive_fences"] = {}
-        guard["campaign_successor_dirs"] = [
-            str(
-                Path(guard["config"]["taxonomy_store"])
-                / "paper-lifecycle-ownership"
-                / (guard["config"]["library_id"] + "-" + key + ".successors")
-            )
-            for key, value in self.dispositions.items()
-            if value["kind"] in ("initial-admission", "qualified-science")
-        ]
-        for key in passive:
+        guard["campaign_successor_dirs"] = []
+        guard["campaign_successor_refs"] = {}
+        if self.observation is not None:
+            guard["reconciled_holds"] = copy.deepcopy(self.observation.plan["holds"])
+        for key, disposition in self.dispositions.items():
             path = (
                 Path(guard["config"]["taxonomy_store"])
                 / "paper-lifecycle-ownership"
                 / (guard["config"]["library_id"] + "-" + key + ".json")
             )
-            if path.exists():
+            if key in self.passive_items() and path.exists():
+                from millefeuille.domain.ordinary_retained import ref
+
                 guard["campaign_passive_fences"][key] = ref(path)
-        active_papers = {str(Path(item["paper"])) for item in self.downloads().values()}
-        guard["pins"] = [
-            r
-            for r in guard["pins"]
-            if not any(Path(r["path"]).is_relative_to(p) for p in active_papers)
-        ]
-        for record in guard["dirs"]:
-            if any(Path(record["path"]).is_relative_to(p) for p in active_papers):
-                record["immutable_custody"] = None
-        if self.observation is not None:
-            plan = self.observation.plan
-            guard["reconciled_holds"] = list(plan["holds"].values())
-            guard["reservation_continuations"] = self.downloads()
+            elif disposition["kind"] in ("initial-admission", "qualified-science"):
+                directory = path.parent / (path.stem + ".successors")
+                if directory.exists():
+                    guard["campaign_successor_dirs"].append(str(directory))
+                    for successor in directory.iterdir():
+                        from millefeuille.domain.ordinary_retained import ref
+
+                        guard["campaign_successor_refs"][str(successor)] = ref(
+                            successor
+                        )
         return guard
+
+
+_CAMPAIGNS = {}
+
+
+def current_campaign(facts):
+    """Only an actual current native item claim may select live campaign state."""
+    intent = dict(facts["intent"])
+    campaign = _CAMPAIGNS.get(intent["path"])
+    if campaign is None:
+        return None
+    _need(
+        campaign.intent_ref == intent
+        and campaign.selection_ref == dict(facts["selection"]),
+        "Current claim/campaign authority mismatch",
+    )
+    campaign.revalidate()
+    if campaign.adoption is not None:
+        from millefeuille.domain.ordinary_held_boundary import (
+            verify_held_boundary_adoption,
+        )
+
+        verify_held_boundary_adoption(
+            campaign.adoption,
+            campaign.observation,
+            successor_intent=intent,
+            successor_selection=campaign.selection_ref,
+            successor_root_owner_fd=campaign.successor_owner_fd,
+        )
+    _need(
+        campaign.dispositions[facts["item_key"]]["kind"]
+        in ("initial-admission", "qualified-science"),
+        "Passive campaign item has no execution path",
+    )
+    return campaign
+
+
+def intake_context(producer, row):
+    campaign = _CAMPAIGNS.get(producer.value["config"]["invocation_intent"]["path"])
+    if campaign is None:
+        return None
+    campaign.revalidate()
+    value = campaign.dispositions[row["item_key"]]
+    return {
+        "campaign_item": copy.deepcopy(value),
+        "campaign_intent": campaign.intent_ref,
+    }
 
 
 def qualify(scope, refs, terminals, args, library, roots, root_owner_fd):
@@ -473,11 +488,13 @@ def qualify(scope, refs, terminals, args, library, roots, root_owner_fd):
     prior = {} if observation is None else observation.plan
     assessments = {}
     if observation is not None:
-        from millefeuille.domain.ordinary_held_boundary import assess_held_boundaries
+        from millefeuille.domain.ordinary_held_boundary import inspect_held_boundaries
 
-        assessments = {a.item_key: a for a in assess_held_boundaries(observation)}
+        assessments = {
+            a["item_key"]: a for a in inspect_held_boundaries(prior)["assessments"]
+        }
     untouched = {
-        key for key, mode in prior.get("partitions", {}).items() if mode == "unstarted"
+        key for key, mode in prior.get("partitions", {}).items() if mode == "untouched"
     }
     checkpoints = prior.get("checkpoints", {})
     dispositions = {}
@@ -486,27 +503,46 @@ def qualify(scope, refs, terminals, args, library, roots, root_owner_fd):
         if key in untouched:
             dispositions[key] = {"kind": "initial-admission", "status": "not-started"}
         elif key in checkpoints:
-            completed = checkpoints[key].get("mode") == "completed-preserved"
             dispositions[key] = {
-                "kind": "prior-science-current-epoch-import-gate"
-                if completed
-                else "qualified-science",
-                "status": "prior-publication-preserved-not-new-epoch-success"
-                if completed
-                else "science-ready-needs-current-epoch-final-pass",
+                "kind": "qualified-science",
+                "status": "prior-science-needs-current-epoch-final-pass",
+                "checkpoint": copy.deepcopy(checkpoints[key]),
+                "producer_source": str(original_args.resume_producer_source),
+            }
+        elif key in assessments:
+            from millefeuille.domain.ordinary_held_boundary import (
+                DOWNLOAD,
+                FINAL_ONLY,
+                FIRST_OCR,
+                INITIAL,
+            )
+
+            assessment = assessments[key]
+            positive = assessment["kind"] in (FIRST_OCR, DOWNLOAD, INITIAL, FINAL_ONLY)
+            checkpoint = (assessment.get("original_adoption") or {}).get(
+                "final_checkpoint"
+            )
+            dispositions[key] = {
+                "kind": "qualified-science"
+                if positive and assessment["kind"] == FINAL_ONLY
+                else "initial-admission"
+                if positive
+                else "native-held-boundary",
+                "status": "native-positive-next-stage"
+                if positive
+                else "held-do-not-replay",
+                "outcome": "NOT_DISPATCHED" if positive else "UNKNOWN",
+                "assessment": copy.deepcopy(assessment),
+                "checkpoint": copy.deepcopy(checkpoint),
+                "producer_source": str(original_args.resume_producer_source),
+                "next_stage": assessment["next_stage"],
+                "execution_authority": False,
             }
         elif observation is not None and key in read_reference(prior["intent"])["keys"]:
-            assessment = assessments.get(key)
             dispositions[key] = {
                 "kind": "native-held-boundary",
                 "status": "held-do-not-replay",
                 "outcome": "UNKNOWN",
-                "positive_native_boundary": None
-                if assessment is None
-                else assessment.kind.value,
-                "next_stage": None if assessment is None else assessment.next_stage,
-                "successor_root_and_both_native_owners_required": True,
-                "execution_authority": False,
             }
         elif key in value.get("preserve_no_replay_item_keys", []):
             # Explicit preserve policy forbids duplicate work, but its old report
@@ -555,14 +591,24 @@ def execute_locked(args, library, owner, roots, root_owner_fd):
             "runtime_acceptance": "not-claimed",
             "exit_code": 0,
         }
-    campaign = qualify(scope, refs, terminals, args, library, roots, root_owner_fd)
-    # Item-local discovery failure cannot authorize a callback or erase scope.
-    for item in snapshot["skipped"]:
-        campaign.dispositions[item["item_key"]] = {
-            "kind": "source-review",
-            "status": item["reason"],
-        }
     with ExitStack() as contexts:
+        from millefeuille.domain.ordinary_batch import root_lock
+
+        old_owner_fd = None
+        if terminals:
+            old_root = Path(terminals[0][2]["output_dir"])
+            _need(
+                old_root != Path(args.output_dir),
+                "New explicit campaign must use a distinct native root",
+            )
+            old_owner_fd = contexts.enter_context(root_lock(old_root, create=False))
+        campaign = qualify(scope, refs, terminals, args, library, roots, old_owner_fd)
+        campaign.successor_owner_fd = root_owner_fd
+        for item in snapshot["skipped"]:
+            campaign.dispositions[item["item_key"]] = {
+                "kind": "source-review",
+                "status": item["reason"],
+            }
         if campaign.observation is not None:
             from millefeuille.domain.retained_native_metadata import historical_sources
 
@@ -571,14 +617,18 @@ def execute_locked(args, library, owner, roots, root_owner_fd):
                     campaign.prior["terminal_recovery"]["facts"]["reader_descriptors"]
                 )
             )
-        result = execute_selected(
-            args, library, owner, roots, snapshot, bounds, campaign=campaign
-        )
-        result["explicit_scope"] = {
-            "parents": len(scope["input"]["parents"]),
-            "scope_reference": scope["input_ref"],
-            "counts": snapshot["counts"],
-            "prior_provenance": campaign.prior_payload(),
-            "historical_publication_is_new_epoch_success": False,
-        }
-        return result
+        try:
+            result = execute_selected(
+                args, library, owner, roots, snapshot, bounds, campaign=campaign
+            )
+            result["explicit_scope"] = {
+                "parents": len(scope["input"]["parents"]),
+                "scope_reference": scope["input_ref"],
+                "counts": snapshot["counts"],
+                "prior_provenance": campaign.prior_payload(),
+                "historical_publication_is_new_epoch_success": False,
+            }
+            return result
+        finally:
+            if campaign.intent_ref is not None:
+                _CAMPAIGNS.pop(campaign.intent_ref["path"], None)
