@@ -760,6 +760,18 @@ def coordinate(
             "reason": exc.reason,
         }
 
+    def isolated_failure(exc, key, stage, phase):
+        from millefeuille.domain.item_failure_boundary import isolate_exception
+
+        try:
+            return isolate_exception(
+                exc, config, key, stage=stage, phase=phase, input_refusal=input_refusal
+            )
+        except Exception:
+            # A malformed/incomplete proof is not a document-local failure.
+            # Keep the original shared stop/UNKNOWN path, never a weaker grant.
+            return None
+
     @evidence_reads
     def science(row):
         key = row["item_key"]
@@ -820,12 +832,8 @@ def coordinate(
                 "science_receipt": state_ref(receipt),
             }
         except Exception as exc:
-            try:
-                refusal = input_refusal(exc, config, key)
-            except Exception:
-                refusal = None
+            refusal = isolated_failure(exc, key, "science", "provisional")
             if refusal is not None:
-                refusal["isolated_document_refusal"] = True
                 return refusal
             stopped.set()
             create_pause(root / "PAUSE")
@@ -1009,6 +1017,9 @@ def coordinate(
                 return outcome
             except BaseException as error:
                 failure = type(error).__name__
+                outcome = isolated_failure(error, key, stage_name, phase)
+                if outcome is not None:
+                    return outcome
                 stopped.set()
                 create_pause(root / "PAUSE")
                 raise
@@ -1118,6 +1129,10 @@ def coordinate(
                         if not stopped.is_set():
                             states[key] = reference
                     except Exception as error:
+                        refusal = isolated_failure(error, key, stage_name, phase)
+                        if refusal is not None:
+                            stage_items[key] = refusal
+                            continue
                         stopped.set()
                         create_pause(root / "PAUSE")
                         stage_items[key] = {
