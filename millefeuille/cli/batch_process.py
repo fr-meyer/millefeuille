@@ -23,6 +23,25 @@ def bounded_int(lower, upper):
 
 
 def add_batch_options(parser):
+    parser.add_argument(
+        "--scope-manifest",
+        type=Path,
+        help=(
+            "Explicit parent, attachment and reading-group scope instead of --tag; "
+            "native discovery refreshes complete identities before execution"
+        ),
+    )
+    parser.add_argument(
+        "--prior-result",
+        dest="prior_results",
+        type=Path,
+        action="append",
+        default=[],
+        help=(
+            "Genuine prior native result to authenticate and preserve in a new "
+            "explicit-scope campaign (repeatable; never retry authority)"
+        ),
+    )
     # Console dispatch owns this data-only lifetime; these declarations expose
     # the supported options in process help, not a second data-binding route.
     protected = parser.add_mutually_exclusive_group()
@@ -346,6 +365,31 @@ def pre_handoff_denial_request(args):
 
 def normalize_process_options(parser, args):
     """Validate parsed arguments before credential resolution or any I/O."""
+    explicit_scope = getattr(args, "scope_manifest", None) is not None
+    if explicit_scope:
+        if args.tag is not None or args.exclude_tags:
+            parser.error("--scope-manifest replaces --tag and --exclude-tag")
+        if any(
+            getattr(args, name, None)
+            for name in (
+                "continue_invocation",
+                "pre_effect_reconciliation",
+                "recover_stopped_launch",
+                "resume_plan",
+                "resume_pre_handoff_denial",
+                "resume_metadata_only",
+                "resume_recipe_before_metadata",
+                "resume_bootstrap_before_metadata",
+            )
+        ):
+            parser.error(
+                "explicit scope is a new campaign with authenticated prior results, "
+                "not a changed membership for an old invocation"
+            )
+        if args.max_items is None:
+            parser.error("--scope-manifest requires an explicit --max-items bound")
+    elif getattr(args, "prior_results", None):
+        parser.error("--prior-result requires --scope-manifest")
     native_recover = getattr(args, "recover_stopped_launch", None) is not None
     if native_recover:
         forbidden = (
@@ -512,7 +556,8 @@ def normalize_process_options(parser, args):
     if args.concurrency > args.batch_size:
         parser.error("--concurrency cannot exceed --batch-size")
     args.bulk_process = (
-        args.max_items > 1
+        explicit_scope
+        or args.max_items > 1
         or args.continue_invocation is not None
         or args.resume_plan is not None
         or requested_wave is not None
@@ -524,11 +569,12 @@ def normalize_process_options(parser, args):
     args.scan_limit = args.scan_limit if args.scan_limit is not None else 10000
     if args.max_items > args.scan_limit:
         parser.error("--scan-limit cannot be smaller than --max-items")
-    if args.bulk_process and args.tag is None:
-        parser.error("bulk processing requires an explicit --tag input filter")
-    if args.tag is None:
+    if args.bulk_process and args.tag is None and not explicit_scope:
+        parser.error("bulk processing requires --tag or --scope-manifest")
+    if args.tag is None and not explicit_scope:
         args.tag = "millefeuille"
-    _tag(parser, args.tag, "--tag")
+    if args.tag is not None:
+        _tag(parser, args.tag, "--tag")
     for tag in args.exclude_tags:
         _tag(parser, tag, "--exclude-tag")
     if args.tag in args.exclude_tags:
