@@ -86,7 +86,8 @@ def installation_preflight():
             marker in key.upper()
             for marker in ("TOKEN", "SECRET", "API_KEY", "PASSWORD")
         )
-        and key not in (
+        and key
+        not in (
             "MILLEFEUILLE_CHATGPT_ACCOUNT_ID",
             "ZOTERO_READ_KEY",
             "ZOTERO_WRITE_KEY",
@@ -96,8 +97,7 @@ def installation_preflight():
         result = subprocess.run(
             [*worker_argv(), "--preflight"],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             timeout=30,
             check=False,
             env=env,
@@ -122,8 +122,7 @@ def _main():
 
     parser = argparse.ArgumentParser(
         description=(
-            "Read-only native installation check, "
-            "no authentication or provider calls."
+            "Read-only native installation check, no authentication or provider calls."
         )
     )
     parser.add_argument("--preflight", action="store_true", required=True)
