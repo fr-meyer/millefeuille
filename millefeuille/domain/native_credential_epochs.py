@@ -137,21 +137,39 @@ def _protected_snapshot(path):
     """Reuse native protected-path policy, but never update retained atime."""
     from millefeuille import credential_provisioning as auth
 
-    path = auth._absolute(path)
-    parents = path.parents
-    for ancestor in reversed(parents):
-        auth._safe(ancestor, directory=True)
-    auth._safe(path)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME)
+    path = auth._absolute(os.fspath(path))
+    parent = fd = None
     try:
+        parent = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        auth._safe(os.fstat(parent), directory=True)
+        for part in path.parts[1:-1]:
+            child = os.open(
+                part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
+            )
+            os.close(parent)
+            parent = child
+            auth._safe(os.fstat(parent), directory=True)
+        fd = os.open(
+            path.name,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME,
+            dir_fd=parent,
+        )
         before = os.fstat(fd)
+        auth._safe(before)
         n.require(0 < before.st_size <= 1024 * 1024)
         raw = os.read(fd, before.st_size + 1)
         n.require(len(raw) == before.st_size)
-        n.require(identity(before) == identity(os.fstat(fd)) == identity(path.lstat()))
+        n.require(
+            identity(before)
+            == identity(os.fstat(fd))
+            == identity(os.stat(path.name, dir_fd=parent, follow_symlinks=False))
+        )
         return {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}, raw
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
+        if parent is not None:
+            os.close(parent)
 
 
 def _auth_context(config_path, library_id, allowed_stages):
@@ -267,9 +285,11 @@ def _verify_seal(seal, record_reference, value):
     n.require(seal["sequence"] == value["sequence"])
     n.require(seal["previous"] == value["previous"] and seal["actor"] == value["actor"])
     receipt = seal["native_commit"]
-    n.require(receipt["subject"] == {})
     n.require(receipt["schema"] == "millefeuille-native-metadata-commit/v1")
     facts = receipt["facts"]
+    # The genuine metadata producer always normalizes this subject, including
+    # the native readmission stage root when present; it never emits {}.
+    n.require(receipt["subject"] == {"stage_root": facts["stage_root"]})
     n.require(facts["schema"] == "millefeuille-native-metadata-transaction/v1")
     n.require(
         facts["producer_authenticated"] is True and facts["metadata_only"] is True
@@ -658,7 +678,7 @@ def retirement_epoch_binding(run, binding, *, guard, intent, selection):
     from millefeuille.credentials import current_worker_projection
     from millefeuille.domain import deferred_execution as execution
 
-    scope = execution._CURRENT.get()
+    scope = execution._ACTIVE.get()
     if scope is None:
         return None
     scope = execution.active_callback_scope()
