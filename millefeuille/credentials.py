@@ -40,6 +40,7 @@ OWNERSHIP_PROFILES = MappingProxyType(
 PRINCIPAL = "openclaw-secret-resolver@openclaw-family-gateway.iam.gserviceaccount.com"
 DEFAULT_ROOT = "/home/node/.openclaw/private/gcp-sm-runtime"
 _SCOPE = ContextVar("millefeuille_credentials", default=None)
+_WORKER_PROJECTION = ContextVar("millefeuille_worker_projection", default=None)
 _EMPTY = MappingProxyType({})
 _GENERATION = re.compile(r"\.generation-[A-Za-z0-9_-]+\Z")
 
@@ -515,10 +516,7 @@ def command_credential_scope(args, command, *, _defer_metadata_pin=False):
 
 @contextmanager
 def native_batch_credential_scope(cfg):
-    (
-        'Only the existing sequential native scientific Hydra delegate, not legacy '
-        'OCR/tag routes.'
-    )
+    """Only the sequential native Hydra delegate, never legacy OCR/tag routes."""
     if credential_source() == "legacy-env":
         yield None
         return
@@ -630,13 +628,56 @@ def _borrow_worker_credentials(owner, lock, state, *, item_capability=None):
                     _native_worker_capability(item_capability, stage)
                 return values
 
-    token = _SCOPE.set(WorkerView())
+    view = WorkerView()
+
+    def projection():
+        # Observation only: no secret, owner handle or credential grant escapes.
+        with lock:
+            if (
+                state["closed"]
+                or state["pid"] != os.getpid()
+                or threading.get_ident() != thread
+                or _SCOPE.get() is not view
+                or owner._closed
+                or state["generation"] is None
+                or owner._generation != state["generation"]
+                or owner._generation_fd != state["generation_fd"]
+            ):
+                _fail("CREDENTIAL_SCOPE_DENIED")
+            if native:
+                _native_worker_capability(item_capability)
+            expiry = owner.pinned_expiry()
+            if owner.clock() >= expiry:
+                _fail("CREDENTIAL_GENERATION_EXPIRED")
+            return MappingProxyType(
+                {
+                    "schema": "millefeuille-live-worker-credential-projection/v1",
+                    "generation": owner._generation,
+                    "runtime_root": owner.runtime_root,
+                    "library_id": owner.library_id,
+                    "expires_at": expiry,
+                    "ownership_profile": owner._ownership_profile,
+                    "allowed_stages": sorted(owner.allowed_stages),
+                }
+            )
+
+    token = _SCOPE.set(view)
+    projection_token = _WORKER_PROJECTION.set(projection)
     try:
         yield
     finally:
+        _WORKER_PROJECTION.reset(projection_token)
         _SCOPE.reset(token)
         with lock:
             state["workers"] -= 1
+
+
+def current_worker_projection():
+    """Authenticate the current borrowed projection; never return credentials."""
+    observer = _WORKER_PROJECTION.get()
+    if observer is None:
+        _fail("CREDENTIAL_SCOPE_DENIED")
+    return observer()
 
 
 @contextmanager

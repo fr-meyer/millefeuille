@@ -171,7 +171,12 @@ class AuthConfig:
 
 
 def load_config(path):
-    value = _strict(_protected(path))
+    return _config_from_bytes(_protected(path))
+
+
+def _config_from_bytes(raw):
+    """Identical native config validation for a protected no-atime snapshot."""
+    value = _strict(raw)
     required = _FIELDS - {"allowlist_sha256"}
     if (
         type(value) is not dict
@@ -212,7 +217,11 @@ class _PinnedManifest:
 
 
 def _manifest(config, core):
-    raw = _protected(config.allowlist)
+    return _manifest_from_bytes(config, core, _protected(config.allowlist))
+
+
+def _manifest_from_bytes(config, core, raw):
+    """Same qualified manifest validation, without another filesystem read."""
     _strict(raw)  # Reject ambiguous duplicate-key JSON before qualified validation.
     if (
         config.allowlist_sha256 is not None

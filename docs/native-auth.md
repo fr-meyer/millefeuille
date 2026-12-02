@@ -125,3 +125,47 @@ start/return/failure without provisioner output.
 Source/static checks do not prove real authentication, installed-wheel execution,
 safe-cut recovery, provider operation or85 completion. Those require the genuine
 installed CLI with approved real inputs and independent runtime readback.
+
+### Sealed credential history and cold integration
+
+New native credential events use `millefeuille-native-credential-epoch/v2` and a
+separate `millefeuille-native-credential-epoch-commit/v1` seal. The seal carries the
+receipt obtained from the actual opaque native metadata transaction **after** it
+commits. Only the seal reference is published to future effect proofs. The
+append-only chain authenticates the original recipe/guard/intent/selection,
+protected native configuration and exact validated manifest, fixed principal and
+metadata-REST transport, library/stage projection, generation metadata full10,
+resolved enabled versions, actor continuity and actual drained-cut observations.
+Successors must advance generation creation time and preserve the prior closed
+projection. Unsealed v1 observations, orphan records, gaps, different actors,
+changed auth bindings and incomplete/corrupt generation metadata do not qualify.
+
+Cold terminal callers integrate the existing census without re-enumerating it:
+
+```python
+from millefeuille.domain.native_credential_epochs import verify_epoch_inventory
+facts = verify_epoch_inventory(
+    files,  # absolute-path -> independently captured full10 retained reference
+    recipe=recipe_ref, guard=guard_ref,
+    intent=original_intent_ref, selection=original_selection_ref,
+    tip=optional_latest_seal_ref,
+    expected_actor=independently_qualified_historical_producer_actor,
+)
+# facts["roles"] maps authenticated event paths to typed metadata roles.
+# facts["tip"] names the latest authenticated seal, or None if none exist.
+# facts["execution_authority"] is always False.
+```
+
+The terminal owner must still enforce its entire closed census, actor death,
+PAUSE, original85 partition, holds, budgets, real-effect reconciliation and normal
+fresh admission. This reader neither creates a fixture nor performs refresh or
+remote verification. All protected auth and generation reads use no-atime FDs.
+
+Legacy published-pending retirement can replace its credential-only deadline
+**only** under a genuine live native callback with retention permission, matching
+borrowed worker projection and an authenticated current seal. The bound deadline
+cannot exceed either that callback or the new generation. Existing prefix,
+original handoff, unchanged guard/fences, writeback/keep-PDF, no-retry and pending
+retirement checks all remain. Without this positive context, the original
+handoff deadline remains mandatory; JSON alone cannot renew it. Completed
+retirement readback authenticates the stored binding without minting a new grant.

@@ -1178,6 +1178,7 @@ def _effect_record(reference):
             guard=value["guard"],
             intent=value["intent"],
             selection=value["selection"],
+            expected_actor=value["generation_actor"],
         )
         n.require(expiry == credential_epoch["expires_at"])
     elif guard.get("continuation_record") is None:
@@ -1832,6 +1833,7 @@ def _verify_intake_effect_scope(reference):
             guard=producer.guard,
             intent=started["intent"],
             selection=started["selection"],
+            expected_actor=producer.actor,
         )
         n.require(proof["credential_epoch"] == producer.credential_epoch)
         n.require(expiry == credential_epoch["expires_at"])
@@ -2063,6 +2065,7 @@ def _epoch_task_record(reference):
             guard=value["guard"],
             intent=value["intent"],
             selection=value["selection"],
+            expected_actor=value["actor"],
         )
         n.require(value["expires_at"] == credential_epoch["expires_at"])
     facts = {
@@ -3194,7 +3197,7 @@ _METADATA_HELD = set()
 
 
 class NativeMetadataAuthority:
-    __slots__ = ()
+    __slots__ = ("_committed",)
 
     def __new__(cls, mint=None):
         n.require(mint is _METADATA_MINT)
@@ -3281,31 +3284,52 @@ def _metadata_payload_path(producer, kind, key, subject, path, payload):
             )
             suffix = "-intake-seed.json"
         target = events / (key + suffix)
-    elif schema == "millefeuille-native-credential-epoch/v1":
-        from millefeuille.domain.native_credential_epochs import verify_generation
+    elif schema in (
+        "millefeuille-native-credential-epoch/v2",
+        "millefeuille-native-credential-epoch-commit/v1",
+    ):
+        from millefeuille.domain.native_credential_epochs import (
+            COMMIT_SCHEMA,
+            _record_path,
+            _verify_record,
+            _verify_seal,
+        )
 
         n.require(kind == "claim")
-        n.require(
-            payload["guard"] == producer.guard and payload["recipe"] == producer.recipe
-        )
-        if payload["sequence"] == 0:
-            n.require(payload["previous"] is None)
+        if schema == COMMIT_SCHEMA:
+            epoch = checked(payload["epoch"])
+            n.require(
+                epoch["actor"] == producer.actor and payload["actor"] == producer.actor
+            )
+            _verify_record(
+                epoch,
+                recipe=producer.recipe,
+                guard=producer.guard,
+                intent=value["config"]["invocation_intent"],
+                selection=value["config"]["selection_ref"],
+            )
+            _verify_seal(payload, payload["epoch"], epoch)
+            target = _record_path(producer.guard, payload["sequence"], seal=True)
         else:
-            previous_epoch = checked(payload["previous"])
-            n.require(previous_epoch["sequence"] + 1 == payload["sequence"])
-            n.require(previous_epoch["guard"] == producer.guard)
-        n.require(payload["actor"] == producer.actor)
-        n.require(
-            payload["source_pins"] == checked(producer.recipe)["execution_source_pins"]
-        )
-        n.require(payload["intent"] == value["config"]["invocation_intent"])
-        n.require(payload["selection"] == value["config"]["selection_ref"])
-        n.require(type(payload["sequence"]) is int and payload["sequence"] >= 0)
-        n.require(payload["expires_at"] == payload["generation"]["expires_at"])
-        verify_generation(payload["generation"])
-        target = events / (
-            "credential-epoch-" + str(payload["sequence"]).zfill(6) + ".json"
-        )
+            _verify_record(
+                payload,
+                recipe=producer.recipe,
+                guard=producer.guard,
+                intent=value["config"]["invocation_intent"],
+                selection=value["config"]["selection_ref"],
+            )
+            n.require(payload["actor"] == producer.actor)
+            if payload["sequence"] == 0:
+                n.require(payload["previous"] is None)
+            else:
+                old_seal = checked(payload["previous"])
+                previous_epoch = checked(old_seal["epoch"])
+                n.require(previous_epoch["sequence"] + 1 == payload["sequence"])
+                n.require(previous_epoch["guard"] == producer.guard)
+                n.require(
+                    payload["transition"]["generation"] == previous_epoch["generation"]
+                )
+            target = _record_path(producer.guard, payload["sequence"])
     elif schema == "millefeuille-native-coordinator-event/v1":
         n.require(kind == "claim" and payload["item_key"] == key)
         n.require(
@@ -3579,6 +3603,7 @@ def _metadata_transaction(producer, kind, key, records, *, subject=None):
         )
         facts["admission_reference"] = admission["admission"]
     authority = NativeMetadataAuthority(_METADATA_MINT)
+    authority._committed = None
     with _PRODUCER_LOCK:
         lock = _METADATA_ITEMS.setdefault(
             (producer.guard["path"], key), threading.Lock()
@@ -3643,6 +3668,16 @@ def _metadata_enter(authority, producer, facts, subject, records, lock):
             yield authority
         n.require(record["state"] == "AFTER_VERIFIED")
         record["state"] = "COMMITTED"
+        authority._committed = {
+            "schema": "millefeuille-native-metadata-commit/v1",
+            "facts": n.parse(
+                n.canonical({**record["facts"], "new_paths": record["paths"]})
+            ),
+            "actor": record["actor"],
+            "subject": record["subject"],
+            "records_sha256": record["records_sha256"],
+            "outputs": record["outputs"],
+        }
     except BaseException:
         with _PRODUCER_LOCK:
             _METADATA_HELD.add((producer.guard["path"], key))
@@ -3660,6 +3695,13 @@ def _metadata_enter(authority, producer, facts, subject, records, lock):
         with _PRODUCER_LOCK:
             _METADATA_AUTHORITIES.pop(authority, None)
         lock.release()
+
+
+def native_metadata_commit_receipt(authority):
+    """Serializable completed-transaction provenance, never new authority."""
+    n.require(type(authority) is NativeMetadataAuthority)
+    n.require(authority._committed is not None)
+    return n.parse(n.canonical(authority._committed))
 
 
 def verify_native_metadata_authority(authority, *, phase="before"):
@@ -3742,5 +3784,6 @@ def verify_native_metadata_authority(authority, *, phase="before"):
 
     for parent in {Path(p["path"]).parent for p in facts["new_paths"]}:
         sync(parent)
+    record["outputs"] = outputs
     record["state"] = "AFTER_VERIFIED"
     return {**n.parse(n.canonical(facts)), "outputs": outputs}

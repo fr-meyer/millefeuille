@@ -1406,7 +1406,23 @@ def _retirement_authority(value, receipt, prefix):
     )
     n.require(opening["prior_workers_drained"] is True)
     n.require(opening["fences"] == completed["fences"])
-    n.require(value["deadline"] == opening["credential_expires_at"])
+    credential_binding = value.get("credential_epoch_binding")
+    if credential_binding is None:
+        n.require(value["deadline"] == opening["credential_expires_at"])
+    else:
+        from millefeuille.domain.native_credential_epochs import (
+            verify_retirement_epoch_binding,
+        )
+
+        deadline = verify_retirement_epoch_binding(
+            credential_binding,
+            run=receipt["run_dir"],
+            binding=receipt["binding"],
+            guard=value["current_guard"],
+            intent=handoff["intent"],
+            selection=handoff["selection"],
+        )
+        n.require(value["deadline"] == deadline)
     n.require(
         type(value["deadline"]) in (int, float)
         and math.isfinite(value["deadline"])
@@ -1619,6 +1635,18 @@ def _retire_published(receipt_path, receipt, run, store, checkpoint, continuatio
         "writeback": True,
         "automatic_retry": False,
     }
+    from millefeuille.domain.native_credential_epochs import retirement_epoch_binding
+
+    credential_binding = retirement_epoch_binding(
+        run,
+        receipt["binding"],
+        guard=value["current_guard"],
+        intent=read_role(opening)["same_invocation"],
+        selection=read_role(read_role(opening)["same_invocation"])["selection"],
+    )
+    if credential_binding is not None:
+        value["credential_epoch_binding"] = credential_binding
+        value["deadline"] = credential_binding["deadline"]
     prefix = checkpoint["publication_prefix"]
     _retirement_authority(value, receipt, prefix)
     with publishing(run / RETIREMENT_INPUT):
