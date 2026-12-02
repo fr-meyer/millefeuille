@@ -6,6 +6,7 @@ import sys
 
 ROUTES = {
     "recovery-input": ("protected_recovery", "main"),
+    "recovery-status": ("recovery_status", "main"),
     "process": ("standalone", "run_process_cli"),
     "auth": ("auth", "run"),
     "source-pack": ("source_pack", "run_source_pack_cli"),

@@ -17,6 +17,19 @@ from millefeuille.domain import standalone_writeback as n
 class Paused(Exception):
     """No new stage admitted; already started effects must settle."""
 
+    def __init__(self, message, *, reason="PIPELINE_PAUSED"):
+        super().__init__(message)
+        self.reason = (
+            reason
+            if reason
+            in {
+                "PIPELINE_PAUSED",
+                "WORKER_GROUP_STOPPED",
+                "CREDENTIAL_GENERATION_EXPIRED",
+            }
+            else "PIPELINE_PAUSED"
+        )
+
 
 _WORKER_STOP = ContextVar("ordinary_worker_stop", default=None)
 
@@ -34,7 +47,9 @@ def stop_on(event):
 def check_pause(path):
     event = _WORKER_STOP.get()
     if event is not None and event.is_set():
-        raise Paused("worker group stopped before stage admission")
+        raise Paused(
+            "worker group stopped before stage admission", reason="WORKER_GROUP_STOPPED"
+        )
     if path and os.path.lexists(path):
         raise Paused("pipeline paused before stage admission")
 

@@ -1,6 +1,5 @@
 """Bounded custody for explicitly owner-declared roots and stores only."""
 
-import hashlib
 import os
 import stat
 
@@ -18,9 +17,10 @@ def stable_hash(path):
         before = os.fstat(fd)
         n.require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1)
         n.require(before.st_uid == os.getuid() and before.st_size <= 64 * 1024**2)
-        digest = hashlib.sha256()
-        while chunk := os.read(fd, 65536):
-            digest.update(chunk)
+        from millefeuille.domain.evidence_reads import sha256
+
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            digest = sha256(stream, before)
         after = os.fstat(fd)
         current = path.lstat()
 
@@ -37,7 +37,7 @@ def stable_hash(path):
 
         n.require(identity(before) == identity(after) == identity(current))
         n.require(before_atime == before.st_atime_ns)
-        return digest.hexdigest()
+        return digest
     finally:
         os.close(fd)
 

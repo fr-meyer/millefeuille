@@ -49,9 +49,11 @@ class NativeCoordinator:
         self.config = producer.value["config"]
         from millefeuille.domain.native_epoch_contracts import preflight_epoch_contracts
 
+        native_progress("startup", "started", stage="stage-inputs")
         self.epoch_inputs = preflight_epoch_contracts(
             producer.guard_custody, producer.custody, producer.recipe
         )
+        native_progress("startup", "completed", stage="stage-inputs")
         n.require(set(self.rows) == set(self.recipe["admitted_keys"]))
         n.require(
             type(self.config["concurrency"]) is int and self.config["concurrency"] > 0

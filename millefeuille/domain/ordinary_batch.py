@@ -15,6 +15,7 @@ import uuid
 
 from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.batch_reporting import cleanup_counts, publication_success
+from millefeuille.domain.evidence_reads import evidence_reads
 from millefeuille.utils.progress import native_progress
 
 
@@ -346,12 +347,25 @@ def invocation_admission(
     from millefeuille.domain.pipeline_guards import Paused, check_pause
     from millefeuille.domain.pipeline_resources import check
 
+    # Expiry and a shared stop are deny-only fast checks. Do not spend minutes
+    # revalidating a retained closure that cannot admit work in this epoch.
+    if time.time() >= deadline:
+        raise Paused(
+            "ordinary invocation's pinned generation has expired",
+            reason="CREDENTIAL_GENERATION_EXPIRED",
+        )
+    check_pause(Path(config["shared_stop"]))
+    check_pause(Path(config["output_dir"]) / "PAUSE")
     if retained is not None:
         from millefeuille.domain.ordinary_retained import validate
 
+        native_progress(
+            "admission", "started", stage="admission-custody", item_key=current_key
+        )
         validate(retained, custody, current_key, entered)
-    if time.time() >= deadline:
-        raise Paused("ordinary invocation's pinned generation has expired")
+        native_progress(
+            "admission", "completed", stage="admission-custody", item_key=current_key
+        )
     for reference in refs:
         n.require(state_ref(reference["path"]) == reference)
         checked(reference)
@@ -374,7 +388,10 @@ def invocation_admission(
         n.require(actual["output_dir"] == config["output_dir"])
         n.require(actual["authority_sha256"] == intent_ref["sha256"])
     if time.time() >= deadline:
-        raise Paused("ordinary invocation expired during admission")
+        raise Paused(
+            "ordinary invocation expired during admission",
+            reason="CREDENTIAL_GENERATION_EXPIRED",
+        )
 
 
 _NATIVE_ROOT_LOCKS = {}
@@ -531,6 +548,7 @@ def full_report(config, items, report_module):
     )
 
 
+@evidence_reads
 def execute(args):
     """Own one invocation credential scope, discovery through all final readback."""
     from millefeuille.credentials import command_credential_scope
@@ -883,6 +901,7 @@ def execute_selected(
         else continuation.get("_native_terminal_observation"),
     )
     # Validate the SAME coordinator contract before consuming a native handoff.
+    native_progress("startup", "started", stage="coordinator-membership")
     active_passive, membership = coordinator_membership(
         {**config, "invocation_intent": intent_ref, "selection_ref": selection_ref},
         rows,
@@ -894,6 +913,7 @@ def execute_selected(
         else continuation.get("_native_terminal_observation"),
     )
     n.require(set(membership["candidate_keys"]) == candidates)
+    native_progress("startup", "completed", stage="coordinator-membership")
     from millefeuille.domain.parallel_stage_receipts import historical_binding_preflight
 
     historical_binding_preflight(
@@ -1328,6 +1348,15 @@ def execute_selected(
             "items": items,
             **usage,
             "automatic_retry": False,
+            "pre_stage_admission_refusals": {
+                reason: sum(item.get("reason") == reason for item in items)
+                for reason in (
+                    "CREDENTIAL_GENERATION_EXPIRED",
+                    "PIPELINE_PAUSED",
+                    "WORKER_GROUP_STOPPED",
+                )
+            },
+            "admission_refusal_is_prior_effect_reconciliation": False,
             "reporting_error_class": reporting_error,
             "reporting_error_locations": reporting_error_locations,
             "runtime_acceptance": "actual-local-and-independent-readback"

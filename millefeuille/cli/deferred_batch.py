@@ -23,6 +23,7 @@ from millefeuille.domain.batch_reporting import cleanup_counts, publication_succ
 from millefeuille.domain.deferred_final import RECEIPT, finalize, source_pins, verify
 from millefeuille.domain.postrun_reuse import _ref as state_ref
 from millefeuille.domain.postrun_reuse import read_role as checked
+from millefeuille.utils.progress import native_progress
 
 SCHEMA = "millefeuille-ordinary-parallel-permit/v2"
 LEGACY = "millefeuille-parallel-permit/v1"
@@ -683,7 +684,13 @@ def coordinate(
     """
     from millefeuille.cli.standalone import _operate
     from millefeuille.domain.batch_reporting import exception_locations
-    from millefeuille.domain.pipeline_guards import check_pause, create_pause, stop_on
+    from millefeuille.domain.evidence_reads import evidence_reads
+    from millefeuille.domain.pipeline_guards import (
+        Paused,
+        check_pause,
+        create_pause,
+        stop_on,
+    )
 
     root = n.safe_path(config["output_dir"])
     if config.get("stage_scheduler") == "parallel-eventual-taxonomy/v1":
@@ -714,6 +721,30 @@ def coordinate(
     # Preserve exact historical rows even if a fresh stop precedes the first wave.
     items, scheduled_rows = terminal_schedule(rows, preserved, final_checkpoints)
 
+    def not_admitted(key, stage, exc, reference=None):
+        stopped.set()
+        create_pause(root / "PAUSE")
+        native_progress(
+            "admission",
+            "not-started",
+            stage=stage,
+            item_key=key,
+            status="not-admitted",
+            reason=exc.reason,
+        )
+        return {
+            "item_key": key,
+            "status": "not-admitted",
+            "failed_stage": stage,
+            "resume_input": reference,
+            "stage_callback_entered": False,
+            "new_provider_or_writeback_effects": "NOT_STARTED",
+            "prior_effects": "not-reclassified",
+            "exception_class": type(exc).__name__,
+            "reason": exc.reason,
+        }
+
+    @evidence_reads
     def science(row):
         key = row["item_key"]
         n.require(key not in preserved)
@@ -747,8 +778,13 @@ def coordinate(
             else:
                 actor_stem = key
                 n.save_new(events / (actor_stem + "-start.json"), actor)
-            check_pause(root / "PAUSE")
-            admission()
+            try:
+                check_pause(root / "PAUSE")
+                admission()
+            except Paused as exc:
+                # No effect scope or transport has been entered yet. This says
+                # nothing about earlier stages or any retained paper effects.
+                return not_admitted(key, "science", exc)
             if staged is not None:
                 # Actual native driver owns callback -> item proof -> scoped
                 # credentials. No capless borrow or legacy scope is nested.
@@ -895,6 +931,7 @@ def coordinate(
             n.require(value["next_stage"] in allowed | {None})
             return value
 
+        @evidence_reads
         def advance(row, reference, phase, stage_name, frozen):
             key = row["item_key"]
             sequence[key] += 1  # At most one future per key owns this counter.
@@ -919,12 +956,21 @@ def coordinate(
                 },
             )
             try:
-                check_pause(root / "PAUSE")
-                admission()
+                try:
+                    check_pause(root / "PAUSE")
+                    admission()
+                except Paused as exc:
+                    # Before callback/capability/provider intent, never classify
+                    # this failed admission as an unknown newly started effect.
+                    outcome = not_admitted(key, stage_name, exc, reference)
+                    return outcome
                 if stage_name == "science":
                     # Reuse the existing real science actor (including native
                     # actor journals/scope/borrow) on THIS same bounded pool.
                     outcome = science(row)
+                    if outcome["status"] == "not-admitted":
+                        outcome["resume_input"] = reference
+                        return outcome
                     if outcome["status"] in {
                         "held-do-not-replay",
                         "ineligible-before-provider",
@@ -973,8 +1019,12 @@ def coordinate(
                 key = row["item_key"]
                 prior = stage_items.get(key)
                 checkpoint = (final_checkpoints or {}).get(key)
+                native_progress(phase, "started", stage="checkpoint-seed", item_key=key)
                 reference = staged["seed"](
                     row, phase, prior, checkpoint, continuation_record, frozen
+                )
+                native_progress(
+                    phase, "completed", stage="checkpoint-seed", item_key=key
                 )
                 states[key] = reference
                 inspect(row, reference, phase)
@@ -1023,7 +1073,10 @@ def coordinate(
                         if reference.get("status") == "ineligible-before-provider":
                             # explicit finite local refusal, never seed/classify
                             continue
-                        if reference.get("status") == "held-do-not-replay":
+                        if reference.get("status") in {
+                            "held-do-not-replay",
+                            "not-admitted",
+                        }:
                             stopped.set()
                             create_pause(root / "PAUSE")
                         if not stopped.is_set():
@@ -1145,6 +1198,7 @@ def coordinate(
                 if item.get("status") not in {
                     "held-do-not-replay",
                     "ineligible-before-provider",
+                    "not-admitted",
                 }:
                     item = staged["settled"](row, item, stopped.is_set())
                 items.append(item)

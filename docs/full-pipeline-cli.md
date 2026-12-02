@@ -88,6 +88,36 @@ stop new admission, drain dispatched workers and preserve journals. There is
 no automatic retry; isolated typed pre-provider document refusals do not grant
 permission to ignore unknown/provider/auth/integrity failures.
 
+## Read-only terminal diagnostics
+
+`millefeuille recovery-status --invocation PATH` observes an existing native
+`result.json`, verifies its original intent/selection and continuation crosslinks,
+and reports the original selected/held/not-admitted partition. It opens no
+credentials and makes no provider or writeback calls. The diagnostic neither
+reverifies remote publications nor proves actor death, clears PAUSE, reclassifies
+old UNKNOWN holds, or grants continuation authority.
+
+Admission-only PAUSE/credential-expiry refusals caught before a stage callback is
+entered now retain its exact input descriptor as `not-admitted`. A stage-start
+observation may already exist; it is not a provider intent. This prospective
+distinction does not release any historical `held-do-not-replay` result. Exceptions
+after entering the stage and integrity/unknown-effect failures remain fail-closed.
+Structured stderr progress identifies membership, checkpoint seeding, epoch input
+preflight and retained-custody admission without logging payloads or secrets.
+
+One native command/worker stage can reuse bytes or SHA256 digests only after
+reopening the file with the original no-symlink/no-atime/ownership checks and
+matching all ten custody fields. Same-descriptor and named-path postchecks still
+run. The bounded, memory-only cache stores no admission decisions, namespace
+inventories or continuation grants; source enumeration, schema and retained-denial
+checks still run. Credential reads and freshness rules are unchanged.
+
+These repairs do **not** implement a general drained-worker credential-epoch
+transition. The five-hour pinned-generation deadline remains a real stop gate.
+Long-running one-command acceptance still requires the product-owned safe-cut
+controller and genuine result-bearing recovery qualification described in
+`native-auth.md` and `native-stopped-recovery.md`.
+
 ## Qualification ceiling
 
 The frontend source and frozen-dependency scratch installation have genuine

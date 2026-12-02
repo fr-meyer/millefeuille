@@ -12,6 +12,7 @@ import time
 from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.pipeline_receipts import save
 from millefeuille.domain.postrun_reuse import _ref, read_role
+from millefeuille.utils.progress import native_progress
 
 RECIPE = "parallel-eventual-taxonomy/v1"
 SCHEMA = "millefeuille-parallel-native-stage/v1"
@@ -228,12 +229,16 @@ def historical_binding_preflight(rows, checkpoints, producer_source):
             checkpoint["mode"] in ("completed-preserved", "sealed-science-resume")
         )
         completed = checkpoint if checkpoint["mode"] == "completed-preserved" else None
+        native_progress("startup", "started", stage="recovery-checkpoint", item_key=key)
         _, result[key] = science_binding_source(
             checkpoint["science_receipt"],
             by_key[key],
             producer_source,
             completed_checkpoint=completed,
             initial=True,
+        )
+        native_progress(
+            "startup", "completed", stage="recovery-checkpoint", item_key=key
         )
     return result
 
@@ -3587,10 +3592,7 @@ def _metadata_enter(authority, producer, facts, subject, records, lock):
 
 
 def verify_native_metadata_authority(authority, *, phase="before"):
-    (
-        'Fixed reader: opaque live registry + native literal payloads, never JSON a'
-        'uthority.'
-    )
+    """Fixed reader: opaque live registry and literal payloads, not JSON grants."""
     import stat
 
     from millefeuille.domain.deferred_final import source_pins

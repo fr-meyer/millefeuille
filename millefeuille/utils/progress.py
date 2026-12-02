@@ -139,6 +139,7 @@ _NATIVE_PROGRESS_START = time.monotonic()
 _NATIVE_PHASES = frozenset(
     {
         "startup",
+        "admission",
         "science",
         "provisional",
         "reconciled",
@@ -182,6 +183,10 @@ _NATIVE_STAGES = frozenset(
         "retained-scope",
         "handoff",
         "retained-guard",
+        "admission-custody",
+        "coordinator-membership",
+        "stage-inputs",
+        "checkpoint-seed",
         "coordinator",
         "independent-readback",
         "science",
@@ -224,6 +229,7 @@ def native_progress(
     item_key=None,
     status=None,
     exception_class=None,
+    reason=None,
     exit_code=None,
     **counts,
 ):
@@ -255,6 +261,12 @@ def native_progress(
             and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", exception_class)
         ):
             record["exception_class"] = exception_class
+        if reason in {
+            "PIPELINE_PAUSED",
+            "WORKER_GROUP_STOPPED",
+            "CREDENTIAL_GENERATION_EXPIRED",
+        }:
+            record["reason"] = reason
         if type(exit_code) is int and -255 <= exit_code <= 255:
             record["exit_code"] = exit_code
         for name in (

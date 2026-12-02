@@ -62,14 +62,11 @@ def _read_raw(path, *, technical=False, source_receipt=False):
                 {0o600, 0o644} if source_receipt else {0o644 if technical else 0o600}
             )
             n.require(stat.S_IMODE(before.st_mode) in allowed_modes)
-            chunks = []
-            while True:
-                part = os.read(leaf, 1024 * 1024)
-                if not part:
-                    break
-                chunks.append(part)
-                n.require(sum(map(len, chunks)) <= 64 * 1024 * 1024)
-            raw = b"".join(chunks)
+            from millefeuille.domain.evidence_reads import read_bytes
+
+            n.require(before.st_size <= 64 * 1024 * 1024)
+            with os.fdopen(leaf, "rb", closefd=False) as stream:
+                raw = read_bytes(stream, before)
             n.require(_identity(os.fstat(leaf)) == _identity(before))
             n.require(
                 _identity(os.stat(p.name, dir_fd=fd, follow_symlinks=False))

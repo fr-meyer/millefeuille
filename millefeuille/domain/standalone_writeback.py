@@ -83,7 +83,9 @@ def read_bytes(path, cap=None):
         before = os.fstat(stream.fileno())
         require(stat.S_ISREG(before.st_mode) and before.st_uid == os.getuid())
         require(before.st_mode & 0o077 == 0 and before.st_nlink == 1)
-        raw = stream.read()
+        from millefeuille.domain.evidence_reads import read_bytes as read_evidence
+
+        raw = read_evidence(stream, before)
         fields = (
             "st_dev",
             "st_ino",

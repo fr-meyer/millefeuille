@@ -125,16 +125,22 @@ def ref(path, pdf_identity=None):
             and before.st_nlink == 1
             and before.st_uid == os.getuid()
         )
-        digest = hashlib.sha256()
         md5 = hashlib.md5(usedforsecurity=False) if pdf_identity is not None else None
-        remaining = before.st_size
-        while remaining:
-            raw = os.read(fd, min(65536, remaining))
-            n.require(raw)
-            digest.update(raw)
-            if md5 is not None:
+        if md5 is None:
+            from millefeuille.domain.evidence_reads import sha256
+
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                digest = sha256(stream, before)
+        else:
+            hasher = hashlib.sha256()
+            remaining = before.st_size
+            while remaining:
+                raw = os.read(fd, min(65536, remaining))
+                n.require(raw)
+                hasher.update(raw)
                 md5.update(raw)
-            remaining -= len(raw)
+                remaining -= len(raw)
+            digest = hasher.hexdigest()
         n.require(
             attributes(before) == attributes(os.fstat(fd)) == attributes(path.lstat())
         )
@@ -143,7 +149,7 @@ def ref(path, pdf_identity=None):
             n.require(md5.hexdigest() == pdf_identity["expected_pdf_md5"])
         return {
             "path": str(path),
-            "sha256": digest.hexdigest(),
+            "sha256": digest,
             "dev": str(before.st_dev),
             "ino": str(before.st_ino),
             "custody": attributes(before),
