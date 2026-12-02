@@ -118,14 +118,27 @@ This pattern applies to selection-retagging, OCR, download, and the OpenKB hando
 ### Install the package
 
 ```bash
-pip install .        # standard install
-pip install -e .     # editable / development install
+pip install '.[native]'       # native process/batch, including PDF decoding
+pip install -e '.[native]'    # editable native / development install
+# pip install .              # portable/legacy commands only, not native processing
 ```
 
-After installation, `millefeuille` is available on `PATH` and can be verified from any directory:
+Native processing additionally requires **Linux x86-64**, Python 3.11+, Node.js
+and an installed OpenClaw exposing its supported public completion SDK. The
+wheel does not install Node/OpenClaw or authenticate an account. Configure the
+installed package location and ordinary ChatGPT OAuth as described in
+[Native installation](docs/native-installation.md). There is no GPT API-key or
+HTTP fallback, auth-store copy, or external runtime launcher.
+
+After installation, verify the actual installed dependencies and public SDK from
+any directory, without authentication refresh or model calls:
 ```bash
 millefeuille --help
+python -m millefeuille.domain.native_sdk_bridge --preflight
 ```
+
+The preflight checks installation readiness only, not OAuth validity, native
+kernel isolation on a real PDF, or successful paper processing.
 
 ### Optional: conda environment
 
@@ -133,10 +146,12 @@ If you prefer using conda for dependency isolation:
 ```bash
 conda env create -f environment.yml
 conda activate millefeuille
-pip install .
+pip install '.[native]'
 ```
 
-The `environment.yml` file includes all required dependencies: Python 3.11+, Hydra Core, PyZotero, Mistral AI SDK, PageIndex SDK, and markdown processing libraries.
+The `environment.yml` file supplies the base Python environment. Native mode
+still requires the `native` extra, Node/OpenClaw and the supported Linux
+capabilities documented above; conda does not provision or authenticate them.
 
 ## Platform Support
 
