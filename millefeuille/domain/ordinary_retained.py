@@ -322,7 +322,10 @@ def _validate(value, custody, current_key, entered):
     pointer_successors = taxonomy_successors(value, custody)
     for history in value.get("continuation_history", ()):
         pin(pointer_successors.get(n.digest(history), history))
-    for held in value.get("reconciled_holds", ()):
+    from millefeuille.domain.native_campaign_checkpoint import reconciled_stops
+
+    reconciled_holds = (*value.get("reconciled_holds", ()), *reconciled_stops(value))
+    for held in reconciled_holds:
         pin(held)
     if "native_final_failure" in value:
         from millefeuille.domain.ordinary_continue import _pin_native_final_failure
@@ -331,9 +334,7 @@ def _validate(value, custody, current_key, entered):
         n.require(failure["marker"] in value["reconciled_holds"])
         n.require(failure["result"] in value["continuation_history"])
         _pin_native_final_failure(failure)
-    reconciled = {
-        record["path"]: record for record in value.get("reconciled_holds", ())
-    }
+    reconciled = {record["path"]: record for record in reconciled_holds}
     for expected in value["pins"]:
         pin(pointer_successors.get(n.digest(expected), expected))
     for expected in value["dirs"]:
@@ -372,7 +373,11 @@ def _validate(value, custody, current_key, entered):
                 n.require(str(path) in value.get("campaign_successor_dirs", ()))
                 n.require(
                     value["campaign_prior"]["dispositions"][key]["kind"]
-                    in ("initial-admission", "qualified-science")
+                    in (
+                        "initial-admission",
+                        "qualified-science",
+                        "known-partial-source",
+                    )
                 )
                 for successor in bounded(path, budget):
                     native = value.get("campaign_successor_refs", {}).get(
@@ -1211,7 +1216,7 @@ def _pin_owned(custody, key, record):
     n.require(intent["schema"] == "millefeuille-standalone-retention/v1")
     binding = intent["binding"]
     n.require(binding["run_dir"] == str(run) and binding["item_key"] == key)
-    if binding.get("source_kind") == "multi":
+    if binding.get("source_kind") in {"multi", "known-partial-source"}:
         from millefeuille.domain.standalone_retention import source_identity
 
         source = source_identity(binding, Path(record["path"]))
@@ -1411,11 +1416,12 @@ def _retiring_parallel(value, custody, entered, key, run):
         successors = {}
         for path, original in originals.items():
             _pin_owned(custody, key, custody[key][path])
-            n.require(original["sha256"] == binding["source"]["sha256"])
+            from millefeuille.domain.standalone_retention import source_identity
+
+            source = source_identity(binding, Path(path))
+            n.require(original["sha256"] == source["sha256"])
             n.require(original["custody"]["nlink"] == "1")
-            n.require(
-                original["custody"]["size"] == str(binding["source"]["byte_size"])
-            )
+            n.require(original["custody"]["size"] == str(source["byte_size"]))
             expected = intent["files"][path]
             n.require(
                 all(
@@ -1602,6 +1608,11 @@ def _producer_path_kind(paper, path):
     multi = kind(paper, path)
     if multi is not None:
         return multi
+    from millefeuille.domain.native_known_partial_custody import kind as derived_kind
+
+    derived = derived_kind(paper, path)
+    if derived is not None:
+        return derived
     if path == paper:
         return "initial-paper"
     if path.parent == paper and path.name in {
@@ -1634,6 +1645,10 @@ def _producer_record(value, custody, key, path):
     n.require(journal["row"] == row)
     paper = Path(config["output_dir"]) / ("user-" + config["library_id"] + "-" + key)
     n.require(journal["kind"] == _producer_path_kind(paper, path))
+    if journal["kind"].startswith("derived-"):
+        from millefeuille.domain.native_known_partial_custody import check_path
+
+        check_path(value, row, paper, path, journal["kind"])
     if journal["kind"].startswith("multi-"):
         from millefeuille.domain.native_multi_custody import check_path
 
@@ -1682,7 +1697,7 @@ def _pin_producer(value, custody, key, path):
             n.require(
                 info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) & 0o022 == 0
             )
-    elif journal["kind"] == "multi-source-directory":
+    elif journal["kind"] in {"multi-source-directory", "derived-source-directory"}:
         if path.exists():
             _producer_directory(path)
     else:
@@ -1758,6 +1773,10 @@ def _publishing_parallel(value, custody, entered, key, path):
     validate(value, custody, key, entered)
     n.require(not os.path.lexists(path))
     row = next(row for row in value["rows"] if row["item_key"] == key)
+    if kind.startswith("derived-"):
+        from millefeuille.domain.native_known_partial_custody import check_path
+
+        check_path(value, row, paper, path, kind)
     if kind.startswith("multi-"):
         from millefeuille.domain.native_multi_custody import check_path
 
@@ -1820,6 +1839,12 @@ def _publishing_parallel(value, custody, entered, key, path):
             ):
                 additions[str(file)] = ref(file)
             n.require(n.load(run / "01-download-started.json") == reservation)
+        elif kind.startswith("derived-"):
+            from millefeuille.domain.native_known_partial_custody import (
+                additions as derived_additions,
+            )
+
+            additions = derived_additions(value, row, paper, path, kind)
         elif kind.startswith("multi-"):
             from millefeuille.domain.native_multi_custody import (
                 additions as multi_additions,
@@ -2189,7 +2214,9 @@ def _native_retention_owner(proof):
         set(facts["deletion_set"])
         == {str(p) for p in _pdf_paths(Path(facts["run_dir"]))}
     )
-    n.require(len(facts["deletion_set"]) == 2 and len(facts["canonical_refs"]) >= 5)
+    n.require(
+        2 <= len(facts["deletion_set"]) <= 128 and len(facts["canonical_refs"]) >= 5
+    )
     for record in facts["canonical_refs"]:
         _fixed_reference(record)
     # First canonical reference is the genuine native independent-readback predecessor.
@@ -2275,7 +2302,7 @@ def _pin_native_retired(record):
     )
     binding = verify_native_epoch_completed_retention(record["run_dir"])
     n.require(binding["native_binding"] == record["native_binding"])
-    if binding.get("source_kind") == "multi":
+    if binding.get("source_kind") in {"multi", "known-partial-source"}:
         from millefeuille.domain.standalone_retention import source_identity
 
         source = source_identity(binding, Path(record["path"]))

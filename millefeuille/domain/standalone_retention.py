@@ -182,6 +182,10 @@ def _local(run_dir):
 
 def _pdf_paths(run):
     run = safe_path(run)
+    if (run / "known-partial-source.json").exists():
+        from millefeuille.domain.known_partial_source import physical_sources
+
+        return tuple(safe_path(d["path"]) for d in physical_sources(run))
     if (run / "multi-intake.json").exists():
         from millefeuille.domain.multi_pdf_intake import load_scope, physical_sources
 
@@ -194,7 +198,7 @@ def _pdf_paths(run):
 
 def source_identity(binding, path):
     """Exact source identity for one physical copy of an authenticated binding."""
-    if binding.get("source_kind") == "multi":
+    if binding.get("source_kind") in {"multi", "known-partial-source"}:
         descriptors = {d["path"]: d for d in binding["source_descriptors"]}
         require(str(path) in descriptors)
         source = descriptors[str(path)]
@@ -211,7 +215,7 @@ def source_identity(binding, path):
 
 
 def _pdf(path, binding):
-    if binding.get("source_kind") == "multi":
+    if binding.get("source_kind") in {"multi", "known-partial-source"}:
         source = source_identity(binding, path)
         return _pdf(path, {"source": source, "attachment_md5": source["md5"]})
     before = path.stat(follow_symlinks=False)
@@ -219,7 +223,9 @@ def _pdf(path, binding):
     require(raw.startswith(b"%PDF-") and len(raw) == binding["source"]["byte_size"])
     require(sha(raw) == binding["source"]["sha256"])
     require(
-        hashlib.md5(raw, usedforsecurity=False).hexdigest() == binding["attachment_md5"]
+        binding["attachment_md5"] is None
+        or hashlib.md5(raw, usedforsecurity=False).hexdigest()
+        == binding["attachment_md5"]
     )
     info = path.stat(follow_symlinks=False)
     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
@@ -319,7 +325,9 @@ def _receipt(receipt, binding):
 def validate_completed_retention(run_dir):
     """Local historical receipt validation, not a claim of current cloud existence."""
     run = safe_path(run_dir)
-    if (run / "multi-intake.json").exists():
+    if (run / "multi-intake.json").exists() or (
+        run / "known-partial-source.json"
+    ).exists():
         from millefeuille.domain.parallel_native_stages import (
             validate_epoch_completed_retention,
         )

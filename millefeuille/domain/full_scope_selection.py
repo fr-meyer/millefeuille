@@ -193,6 +193,34 @@ def _validate_input(value):
         require(
             set(value.get(field, ())) <= seen, "Prior policy outside explicit scope"
         )
+    sources = value.get("known_partial_sources", {})
+    require(
+        type(sources) is dict and set(sources) <= seen, "Known partial outside scope"
+    )
+    for key, source in sources.items():
+        require(
+            type(source) is dict and set(source) == {"path", "sha256", "md5", "bytes"},
+            "Exact known original source reference required",
+        )
+        require(
+            Path(source["path"]).is_absolute()
+            and ".." not in Path(source["path"]).parts,
+            "Absolute known original path required",
+        )
+        require(
+            re.fullmatch("[0-9a-f]{64}", source["sha256"]) is not None,
+            "Known original hash required",
+        )
+        row = next(r for r in parents if r["item_key"] == key)
+        require(
+            len(row["attachments"]) == 1
+            and source["md5"] == row["attachments"][0]["expected_pdf_md5"],
+            "Known original attachment identity changed",
+        )
+        require(
+            type(source["bytes"]) is int and 0 < source["bytes"] <= 16 * 1024**2,
+            "Known original exceeds isolated source boundary",
+        )
     counts = value.get("scope_counts")
     if counts is not None:
         require(

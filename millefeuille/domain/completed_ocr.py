@@ -25,6 +25,10 @@ def resolve(run, *, record=None):
     Stored immutable policy refs replace transient configuration for reading.
     No deadline observation, reservation, refund or dispatch occurs here.
     """
+    if (Path(run) / "known-partial-source.json").exists():
+        from millefeuille.domain.known_partial_source import resolve_ocr
+
+        return resolve_ocr(run, record=record)
     if (Path(run) / "native-science-import.json").exists():
         from millefeuille.domain.native_science_import import prior
 
@@ -162,6 +166,10 @@ def resolve(run, *, record=None):
 
 def review_paths(run):
     run = n.safe_path(run)
+    if (run / "known-partial-source.json").exists():
+        from millefeuille.domain.known_partial_source import review_paths as known_paths
+
+        return known_paths(run)
     if (run / "multi-intake.json").exists():
         from millefeuille.domain.multi_pdf_science import review_materials
 

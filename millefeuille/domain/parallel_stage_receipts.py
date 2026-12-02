@@ -323,6 +323,12 @@ def bind(
             manifest=_ref(run.parent.parent / "manifest.json"),
             selected=_ref(run / "00-selected.json"),
         )
+    if (run / "known-partial-source.json").exists():
+        value.update(
+            source_kind="known-partial-source",
+            manifest=_ref(run.parent.parent / "manifest.json"),
+            selected=_ref(run / "00-selected.json"),
+        )
     if (run / "native-science-import.json").exists():
         from millefeuille.domain.native_science_import import prior
 
@@ -443,6 +449,7 @@ def verify_binding(reference):
                 if record is None or record.get("kind") not in {
                     "retiring-pdf",
                     "retired-pdf",
+                    "retired-native-pdf",
                 }:
                     continue
                 n.require(record["original"]["sha256"] == digest)
@@ -455,7 +462,7 @@ def verify_binding(reference):
 
                 n.require(target in _pdf_paths(run))
                 local = verify_native_epoch_retired_source(str(run))
-                if local.get("source_kind") == "multi":
+                if local.get("source_kind") in {"multi", "known-partial-source"}:
                     descriptors = {d["path"]: d for d in local["source_descriptors"]}
                     n.require(
                         str(target) in descriptors
@@ -2505,6 +2512,15 @@ def verify_native_epoch_retention_owner(proof_path, proof_sha256):
         descriptors = list(physical_sources(load_scope(Path(binding["run_dir"]))))
         n.require(set(result["deletion_set"]) == {d["path"] for d in descriptors})
         result.update(source_kind="multi", source_descriptors=descriptors)
+    elif binding.get("source_kind") == "known-partial-source":
+        from millefeuille.domain.known_partial_source import physical_sources
+
+        descriptors = physical_sources(Path(binding["run_dir"]))
+        n.require(set(result["deletion_set"]) == {d["path"] for d in descriptors})
+        n.require(len(descriptors) == 3)
+        result.update(
+            source_kind="known-partial-source", source_descriptors=descriptors
+        )
     return result
 
 
@@ -2543,7 +2559,7 @@ def produce_native_epoch_retirement_successor(intent_reference):
     for path, before in original["originals"].items():
         expected_sha = (
             descriptors[path]["sha256"]
-            if binding.get("source_kind") == "multi"
+            if binding.get("source_kind") in {"multi", "known-partial-source"}
             else binding["source"]["sha256"]
         )
         n.require(before["sha256"] == expected_sha)
@@ -2674,11 +2690,24 @@ def _epoch_successor_core(intent_reference, transition_reference):
         n.require(len(descriptors) == 3 * len(canonical["source"]["members"]))
         verify_cloud_receipt(intent["cloud_readback"], intent["binding"])
         by_path = {d["path"]: d for d in descriptors}
+    elif intent["binding"].get("source_kind") == "known-partial-source":
+        from millefeuille.domain.known_partial_source import physical_sources
+        from millefeuille.domain.standalone_retention import _receipt
+
+        descriptors = physical_sources(Path(canonical["run_dir"]))
+        n.require(intent["binding"]["source_descriptors"] == descriptors)
+        n.require(set(intent["files"]) == {d["path"] for d in descriptors})
+        n.require(len(descriptors) == 3)
+        _receipt(intent["cloud_readback"], intent["binding"])
+        by_path = {d["path"]: d for d in descriptors}
     else:
         n.require(len(intent["files"]) == 2)
+        by_path = None
     for path, original in transition["originals"].items():
         expected_sha = (
-            by_path[path]["sha256"] if multi else canonical["source"]["sha256"]
+            by_path[path]["sha256"]
+            if by_path is not None
+            else canonical["source"]["sha256"]
         )
         n.require(original["sha256"] == expected_sha)
         n.require(str(intent["files"][path]["size"]) == original["custody"]["size"])
@@ -3355,11 +3384,15 @@ class NativeMetadataAuthority:
 
 
 def _metadata_caller(frame):
+    from millefeuille.domain.native_campaign_checkpoint import (
+        emit as campaign_checkpoint,
+    )
     from millefeuille.domain.native_credential_epochs import NativeCredentialEpochs
     from millefeuille.domain.parallel_native_coordinator import NativeCoordinator
     from millefeuille.domain.parallel_native_stages import NativeStageDriver
 
     functions = (
+        campaign_checkpoint,
         bind,
         claim_stage,
         claim_intake,
@@ -3384,7 +3417,15 @@ def _metadata_payload_path(producer, kind, key, subject, path, payload):
     root = Path(subject["stage_root"]) if subject.get("stage_root") else None
     schema = payload.get("schema") if type(payload) is dict else None
     target = None
-    if schema == "millefeuille-parallel-native-binding/v1":
+    if schema in {
+        "millefeuille-native-campaign-checkpoint/v1",
+        "millefeuille-native-campaign-checkpoint-commit/v1",
+    }:
+        from millefeuille.domain.native_campaign_checkpoint import payload_path
+
+        payload_path(producer, kind, key, path, payload)
+        target = Path(path)
+    elif schema == "millefeuille-parallel-native-binding/v1":
         n.require(kind == "bind" and payload["recipe"] == producer.recipe)
         n.require(payload["science_receipt"] == subject["science"])
         n.require(payload["item_key"] == key and payload["root"] == str(root))
@@ -3473,9 +3514,17 @@ def _metadata_payload_path(producer, kind, key, subject, path, payload):
                 previous_epoch = checked(old_seal["epoch"])
                 n.require(previous_epoch["sequence"] + 1 == payload["sequence"])
                 n.require(previous_epoch["guard"] == producer.guard)
-                n.require(
-                    payload["transition"]["generation"] == previous_epoch["generation"]
-                )
+                if payload.get("cold_checkpoint") is not None:
+                    from millefeuille.domain.native_credential_epochs import (
+                        _verify_cold_transition,
+                    )
+
+                    _verify_cold_transition(payload, previous_epoch)
+                else:
+                    n.require(
+                        payload["transition"]["generation"]
+                        == previous_epoch["generation"]
+                    )
             target = _record_path(producer.guard, payload["sequence"])
     elif schema == "millefeuille-native-coordinator-event/v1":
         n.require(kind == "claim" and payload["item_key"] == key)

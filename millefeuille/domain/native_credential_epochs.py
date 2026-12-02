@@ -255,9 +255,9 @@ def _verify_record(value, *, recipe, guard, intent, selection):
     )
     n.require(value["pinned_at"] <= value["recorded_at"] < value["expires_at"])
     actor = value["actor"]
-    n.require(set(actor) == {"pid", "proc_start", "boot_id"})
+    n.require(set(actor) == {"pid", "start_ticks", "boot_id"})
     n.require(type(actor["pid"]) is int and actor["pid"] > 0)
-    n.require(type(actor["proc_start"]) is str and actor["proc_start"].isdigit())
+    n.require(type(actor["start_ticks"]) is str and actor["start_ticks"].isdigit())
     n.require(type(actor["boot_id"]) is str and len(actor["boot_id"]) == 36)
     cut = value["transition"]
     if cut is not None:
@@ -323,6 +323,32 @@ def _verify_seal(seal, record_reference, value):
     n.require(receipt["records_sha256"] == n.digest({record_reference["path"]: value}))
 
 
+def _verify_cold_transition(value, previous):
+    from millefeuille.domain.native_campaign_checkpoint import verify_seal
+    from millefeuille.domain.ordinary_stopped_terminal import _actor_gone
+
+    reference = value.get("cold_checkpoint")
+    n.require(reference is not None)
+    seal = read_role(reference)
+    checkpoint = verify_seal(seal, read_role(seal["checkpoint"]))
+    n.require(checkpoint["actor"] == previous["actor"])
+    n.require(checkpoint["credential_epoch"] == value["previous"])
+    n.require(
+        checkpoint["recipe"] == value["recipe"]
+        and checkpoint["guard"] == value["guard"]
+    )
+    n.require(
+        checkpoint["intent"] == value["intent"]
+        and checkpoint["selection"] == value["selection"]
+    )
+    n.require(checkpoint["source_pins"] == value["source_pins"])
+    n.require(value["actor"] != previous["actor"])
+    n.require(value["projection"] == previous["projection"])
+    n.require(value["recorded_at"] >= previous["recorded_at"])
+    _actor_gone(previous["actor"])
+    return checkpoint
+
+
 def verify_epoch(reference, *, recipe, guard, intent, selection, expected_actor=None):
     """Authenticate sealed append-only history, never freshness or actor death.
 
@@ -346,7 +372,7 @@ def verify_epoch(reference, *, recipe, guard, intent, selection, expected_actor=
             intent=intent,
             selection=selection,
         )
-        if expected_actor is not None:
+        if expected_actor is not None and tip is None:
             n.require(value["actor"] == expected_actor)
         sequence = value["sequence"]
         n.require(Path(reference["path"]) == _record_path(guard, sequence, seal=True))
@@ -360,16 +386,25 @@ def verify_epoch(reference, *, recipe, guard, intent, selection, expected_actor=
             expected = sequence
         n.require(sequence == expected)
         if successor is not None:
-            n.require(successor["actor"] == value["actor"])
-            n.require(successor["projection"] == value["projection"])
-            n.require(successor["transition"] is not None)
-            n.require(successor["transition"]["generation"] == value["generation"])
-            n.require(successor["transition"]["closed_at"] >= value["recorded_at"])
-            n.require(successor["recorded_at"] >= value["recorded_at"])
+            if successor.get("cold_checkpoint") is not None:
+                _verify_cold_transition(successor, value)
+            else:
+                n.require(successor["actor"] == value["actor"])
+                n.require(successor["projection"] == value["projection"])
+                n.require(successor["transition"] is not None)
+                n.require(successor["transition"]["generation"] == value["generation"])
+                n.require(successor["transition"]["closed_at"] >= value["recorded_at"])
+                n.require(successor["recorded_at"] >= value["recorded_at"])
         if sequence == 0:
             n.require(value["previous"] is None)
         else:
-            n.require(value["previous"] is not None and value["transition"] is not None)
+            n.require(
+                value["previous"] is not None
+                and (
+                    value["transition"] is not None
+                    or value.get("cold_checkpoint") is not None
+                )
+            )
         reference = value["previous"]
         successor = value
         expected -= 1
@@ -424,7 +459,9 @@ def verify_epoch_inventory(
             guard=guard,
             intent=intent,
             selection=selection,
-            expected_actor=expected_actor,
+            expected_actor=expected_actor
+            if sequence == max(epochs)
+            else value["actor"],
         )
         roles[epoch_reference["path"]] = "native-credential-epoch"
         roles[seal_reference["path"]] = "native-credential-epoch-commit"
@@ -456,6 +493,7 @@ class NativeCredentialEpochs:
             else (None, None)
         )
         self.last_cut = None
+        self.cold_checkpoint = None
         if self.config is not None:
             n.require(str(self.config.runtime_root) == owner.runtime_root)
         self.producer = self.driver = self.integrity = None
@@ -600,7 +638,11 @@ class NativeCredentialEpochs:
                 if self.due():
                     self._refresh()  # Denies without configured native authority.
                 return
-            if self.reference is not None and not self.due():
+            if (
+                self.reference is not None
+                and self.cold_checkpoint is None
+                and not self.due()
+            ):
                 return
             self.integrity()  # Full non-temporal admission, never skips holds.
             if self.due():
@@ -616,6 +658,25 @@ class NativeCredentialEpochs:
                     *self.driver.wire["references"],
                     self.reference,
                 )
+
+    def restore_cold(self, cold):
+        n.require(self.reference is None and self.sequence == -1)
+        reference = cold["value"]["credential_epoch"]
+        n.require(reference is not None)
+        previous = verify_epoch(
+            reference,
+            recipe=cold["value"]["recipe"],
+            guard=cold["value"]["guard"],
+            intent=cold["value"]["intent"],
+            selection=cold["value"]["selection"],
+            expected_actor=cold["value"]["actor"],
+        )
+        n.require(previous["projection"] == self.binding)
+        self.reference, self.sequence = reference, previous["sequence"]
+        self.cold_checkpoint = cold["seal"]
+        # New command: no borrowed old projection exists to close. Preserve
+        # authentic prior generation without inventing a drained refresh cut.
+        self.last_cut = None
 
     def _commit(self):
         from millefeuille.credentials import _SCOPE
@@ -650,6 +711,8 @@ class NativeCredentialEpochs:
             "transition": self.last_cut,
         }
         value["projection_id"] = _projection(self.binding, value["generation"])
+        if self.cold_checkpoint is not None:
+            value["cold_checkpoint"] = self.cold_checkpoint
         with j._metadata_transaction(p, "claim", key, {path: value}) as authority:
             save(path, value)
         reference = _ref(path)
@@ -667,6 +730,7 @@ class NativeCredentialEpochs:
         self.reference = _ref(seal_path)
         p.credential_epoch = self.reference
         self.last_cut = None
+        self.cold_checkpoint = None
 
 
 def retirement_epoch_binding(run, binding, *, guard, intent, selection):

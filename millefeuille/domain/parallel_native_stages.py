@@ -143,7 +143,9 @@ async def publish_native(
         descriptor, _ = prior(c["run"])
     else:
         descriptor = None
-    if descriptor is not None and descriptor["imported_retired_source"]:
+    if (descriptor is not None and descriptor["imported_retired_source"]) or (
+        c["run"] / "known-partial-source.json"
+    ).exists():
         from millefeuille.domain.native_prior_note_update import execute
 
         result = await execute(render_reference, review_reference, directory)
@@ -1608,6 +1610,13 @@ class NativeStageDriver:
             from millefeuille.domain.native_science_import import execute
 
             return execute(args, row, campaign)
+        if (
+            campaign is not None
+            and campaign.dispositions[row["item_key"]]["kind"] == "known-partial-source"
+        ):
+            from millefeuille.domain.known_partial_source import execute
+
+            return execute(args, row, campaign, campaign.assessments[row["item_key"]])
         from millefeuille.domain.paper_intake import extract_and_analyze
 
         return extract_and_analyze(args)
@@ -2430,6 +2439,10 @@ def epoch_retention_local(witness):
         journal.checked(reference)
     if multi:
         from millefeuille.domain.multi_pdf_science import retention_binding
+
+        return run, manifest, retention_binding(run, binding_ref, chain)
+    if (run / "known-partial-source.json").exists():
+        from millefeuille.domain.native_known_partial_custody import retention_binding
 
         return run, manifest, retention_binding(run, binding_ref, chain)
     binding = {

@@ -107,8 +107,11 @@ def _science_evidence(run, *, completed_reader_pins=None):
         for path, descriptor in intent["files"].items():
             path = safe_path(path)
             require(paper in path.parents and not path.exists())
-            require(descriptor["size"] == retired["source"]["byte_size"])
-            files[str(path.relative_to(paper))] = retired["source"]["sha256"]
+            from millefeuille.domain.standalone_retention import source_identity
+
+            source = source_identity(retired, path)
+            require(descriptor["size"] == source["byte_size"])
+            files[str(path.relative_to(paper))] = source["sha256"]
     return {"binding": binding, "files": files}
 
 

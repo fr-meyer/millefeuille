@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from millefeuille.domain import standalone_writeback as n
@@ -102,7 +102,7 @@ def effective_fence(config, key, intent_ref):
         authority["selection_mode"] == "explicit-scope"
         and prior["original_intent"]["sha256"] == old["authority_sha256"]
         and prior["dispositions"][key]["kind"]
-        in ("initial-admission", "qualified-science"),
+        in ("initial-admission", "qualified-science", "known-partial-source"),
         "Passive/UNKNOWN prior has no successor effect permission",
     )
     expected = {
@@ -251,6 +251,7 @@ class Campaign:
     adoption: dict | None = None
     intent_ref: dict | None = None
     selection_ref: dict | None = None
+    assessments: dict = field(default_factory=dict)
 
     def revalidate(self):
         from millefeuille.domain.ordinary_stopped_terminal import revalidate
@@ -261,6 +262,14 @@ class Campaign:
             read_reference(ref)
         if self.observation is not None:
             revalidate(self.observation)
+        if self.assessments:
+            from millefeuille.domain.known_partial_source import describe
+
+            for key, assessment in self.assessments.items():
+                _need(
+                    describe(assessment) == self.dispositions[key]["assessment"],
+                    "Known partial observation drift",
+                )
         self.prepared = True
         return self
 
@@ -274,7 +283,8 @@ class Campaign:
                 "execution_authority": False,
             }
             for key, value in self.dispositions.items()
-            if value["kind"] not in ("initial-admission", "qualified-science")
+            if value["kind"]
+            not in ("initial-admission", "qualified-science", "known-partial-source")
         }
 
     def checkpoints(self):
@@ -346,6 +356,7 @@ class Campaign:
             if self.dispositions[key]["kind"] not in (
                 "initial-admission",
                 "qualified-science",
+                "known-partial-source",
             ):
                 continue
             path = (
@@ -411,7 +422,11 @@ class Campaign:
                 from millefeuille.domain.ordinary_retained import ref
 
                 guard["campaign_passive_fences"][key] = ref(path)
-            elif disposition["kind"] in ("initial-admission", "qualified-science"):
+            elif disposition["kind"] in (
+                "initial-admission",
+                "qualified-science",
+                "known-partial-source",
+            ):
                 directory = path.parent / (path.stem + ".successors")
                 if directory.exists():
                     guard["campaign_successor_dirs"].append(str(directory))
@@ -453,7 +468,7 @@ def current_campaign(facts):
         )
     _need(
         campaign.dispositions[facts["item_key"]]["kind"]
-        in ("initial-admission", "qualified-science"),
+        in ("initial-admission", "qualified-science", "known-partial-source"),
         "Passive campaign item has no execution path",
     )
     return campaign
@@ -498,6 +513,7 @@ def qualify(scope, refs, terminals, args, library, roots, root_owner_fd):
     }
     checkpoints = prior.get("checkpoints", {})
     dispositions = {}
+    source_assessments = {}
     for item in value["parents"]:
         key = item["item_key"]
         if key in untouched:
@@ -557,13 +573,32 @@ def qualify(scope, refs, terminals, args, library, roots, root_owner_fd):
                 path = Path(root) / ("user-" + library + "-" + key)
                 if path.exists():
                     partials.append(reuse.classify_retained_boundary(path))
-            dispositions[key] = {
-                "kind": "legacy-source-review" if partials else "initial-admission",
-                "status": "source-review-required" if partials else "not-started",
-            }
-    return Campaign(
+            source = value.get("known_partial_sources", {}).get(key)
+            if partials and source is not None:
+                from millefeuille.domain.known_partial_source import assess, describe
+
+                papers = [
+                    Path(root) / ("user-" + library + "-" + key) for root in roots
+                ]
+                papers = [p for p in papers if p.exists()]
+                _need(len(papers) == 1, "Known partial source ownership is ambiguous")
+                assessment = assess(papers[0], source)
+                source_assessments[key] = assessment
+                dispositions[key] = {
+                    "kind": "known-partial-source",
+                    "status": "known-effects-qualified-new-source-required",
+                    "assessment": describe(assessment),
+                }
+            else:
+                dispositions[key] = {
+                    "kind": "legacy-source-review" if partials else "initial-admission",
+                    "status": "source-review-required" if partials else "not-started",
+                }
+    campaign = Campaign(
         scope, refs, observation, original_args, root_owner_fd, prior, dispositions
     )
+    campaign.assessments = source_assessments
+    return campaign
 
 
 def execute_locked(args, library, owner, roots, root_owner_fd):
@@ -576,10 +611,24 @@ def execute_locked(args, library, owner, roots, root_owner_fd):
     scope = load_scope_manifest(args.scope_manifest)
     bounds = selection_bounds(scope, library, args.max_items)
     refs, terminals = prior_inputs(scope, getattr(args, "prior_results", ()))
-    retained = capture_retained_scope(
-        library_id=library, roots=roots, taxonomy_store=args.taxonomy_store
-    )
-    snapshot = asyncio.run(refresh_explicit_scope(scope, retained, library))
+    cold = None
+    if getattr(args, "continue_invocation", None) is not None:
+        from millefeuille.domain.native_campaign_checkpoint import observe
+
+        cold = observe(args.continue_invocation, root_owner_fd=root_owner_fd)
+        frozen = read_reference(cold["value"]["intent"])
+        _need(
+            frozen["scope_manifest"] == scope["input_ref"],
+            "Cold scope manifest changed",
+        )
+        _need(frozen["roots"] == roots, "Cold retained-root set changed")
+        _need(frozen["max_items"] == args.max_items, "Cold max-items changed")
+        snapshot = read_reference(cold["value"]["selection"])
+    else:
+        retained = capture_retained_scope(
+            library_id=library, roots=roots, taxonomy_store=args.taxonomy_store
+        )
+        snapshot = asyncio.run(refresh_explicit_scope(scope, retained, library))
     validate_explicit_selection(snapshot)
     if not args.live:
         return {
@@ -618,8 +667,21 @@ def execute_locked(args, library, owner, roots, root_owner_fd):
                 )
             )
         try:
+            if cold is not None:
+                from millefeuille.domain.native_campaign_checkpoint import (
+                    restore_campaign,
+                )
+
+                restore_campaign(cold, campaign)
             result = execute_selected(
-                args, library, owner, roots, snapshot, bounds, campaign=campaign
+                args,
+                library,
+                owner,
+                roots,
+                snapshot,
+                bounds,
+                campaign=campaign,
+                cold=cold,
             )
             result["explicit_scope"] = {
                 "parents": len(scope["input"]["parents"]),
@@ -632,3 +694,25 @@ def execute_locked(args, library, owner, roots, root_owner_fd):
         finally:
             if campaign.intent_ref is not None:
                 _CAMPAIGNS.pop(campaign.intent_ref["path"], None)
+
+
+def validate_coordinator_passive(config, rows, preserved):
+    campaign = _CAMPAIGNS.get(config["invocation_intent"]["path"])
+    _need(
+        campaign is not None and campaign.consumed,
+        "Native explicit campaign owner required",
+    )
+    campaign.revalidate()
+    _need(
+        campaign.intent_ref == config["invocation_intent"]
+        and campaign.selection_ref == config["selection_ref"],
+        "Campaign coordinator provenance mismatch",
+    )
+    _need(
+        preserved == campaign.passive_items(),
+        "Passive rows changed after native admission",
+    )
+    _need(
+        set(preserved) <= {row["item_key"] for row in rows},
+        "Passive key outside selection",
+    )

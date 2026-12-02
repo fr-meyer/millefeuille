@@ -31,7 +31,13 @@ def verify_reported_publications(items, continuation):
         if not publication_success(item["status"]):
             continue
         checkpoint = checkpoints.get(item["item_key"])
-        if item.get("native_stage_receipt") is not None:
+        if item.get("current_outcome_receipt") is not None:
+            from millefeuille.domain.native_prior_publication import (
+                verify_current_outcome,
+            )
+
+            verify_current_outcome(item["current_outcome_receipt"])
+        elif item.get("native_stage_receipt") is not None:
             from millefeuille.domain.parallel_native_stages import (
                 verify_native_readback,
             )
@@ -74,7 +80,6 @@ def validate_options(args):
         n.require(
             args.tag is None
             and not getattr(args, "exclude_tags", ())
-            and getattr(args, "continue_invocation", None) is None
             and getattr(args, "item_key", None) is None
             and getattr(args, "attachment_key", None) is None
         )
@@ -407,7 +412,10 @@ def invocation_integrity(
                 n.require(state_ref(path) == passive_fence)
             continue
         for root in roots:
-            if root != config["output_dir"]:
+            if (
+                root != config["output_dir"]
+                and config.get("selection_mode") != "explicit-scope"
+            ):
                 n.require(
                     not (
                         Path(root) / ("user-" + config["library_id"] + "-" + key)
@@ -592,6 +600,23 @@ def full_report(config, items, report_module):
             paper = Path(config["output_dir"]) / (
                 "user-" + config["library_id"] + "-" + key
             )
+            if item.get("current_outcome_receipt") is not None:
+                from millefeuille.domain.native_prior_publication import (
+                    verify_current_outcome,
+                )
+
+                verify_current_outcome(item["current_outcome_receipt"])
+                observations[key] = {
+                    "processed": True,
+                    "published": True,
+                    "independently_verified": True,
+                    "unknown_effect_count": 0,
+                    "actual_usage": {},
+                    "current_provider_calls": 0,
+                    "historical_success_validated": True,
+                    "current_final_epoch_complete": False,
+                }
+                continue
             runs = list((paper / "runs").glob("*"))
             if not runs:
                 continue
@@ -885,6 +910,7 @@ def execute_selected(
     continuation=None,
     baseline_lease=None,
     campaign=None,
+    cold=None,
 ):
     """Shared engine adapter; execute() owns credentials AND the output lock."""
     from functools import partial
@@ -966,310 +992,348 @@ def execute_selected(
                 n.require(binding[key] == row[key])
     for path in (root, store):
         n.require(path.exists() or path.parent.exists())
-    native_progress("startup", "started", stage="retained-scope")
-    current = capture_retained_scope(
-        library_id=library, roots=roots, taxonomy_store=store
-    )
-    native_progress("startup", "completed", stage="retained-scope")
-    if continuation is None:
-        validate_selection(snapshot, **{**bounds, "retained_scope": current})
-        if campaign is None or campaign.observation is None:
-            check_pause(Path(config["shared_stop"]))
-        else:
-            from millefeuille.domain.pipeline_guards import marker_identity
-
-            # The old root remains separately locked/read-only. Its PAUSE is
-            # never moved to the NEW campaign or exempted there.
-            campaign.revalidate()
-            check_pause(root / "PAUSE")
-            check_pause(Path(config["shared_stop"]))
-    else:
-        from millefeuille.domain.ordinary_continue import current_scope
-
-        current_scope(continuation, current)
-    if continuation is None:
-        check(
-            root,
-            store,
-            args.concurrency,
-            1,
-            ignore_pause=False,
-        )
-    else:
-        # Only this reconciled old stop is exempt during read-only disk preflight.
-        # begin() must still archive that exact marker; later checks stay normal.
-        from millefeuille.domain.pipeline_guards import marker_identity
-
-        n.require(marker_identity(root / "PAUSE") == continuation["pause"])
-        check(root, store, args.concurrency, 1, ignore_pause=True)
-        n.require(marker_identity(root / "PAUSE") == continuation["pause"])
-    for row in rows:
-        writeback_preflight(process_args(config, row, deferred=False))
-    role_refs = [state_ref(store / "initialization.json")]
-    role_refs.extend(state_ref(path) for path in config["historical_taxonomy"])
-    if continuation is None:
-        invocation = root / "ordinary-invocations" / uuid.uuid4().hex
-        invocation.mkdir(mode=0o700, parents=True)
-        saved = save_selection(invocation / "selection.json", snapshot)
-        selection_ref = state_ref(saved["path"])
-        intent = {
-            "schema": "millefeuille-ordinary-cli-intent/v1",
-            "operation": "process-full",
-            "live": args.live,
-            "writeback": args.writeback,
-            "tag": args.tag,
-            "selection": selection_ref,
-            "keys": [r["item_key"] for r in rows],
-            "library_id": library,
-            "output_dir": config["output_dir"],
-            "taxonomy_store": config["taxonomy_store"],
-            "roots": roots,
-            "max_items": args.max_items,
-            "batch_size": args.batch_size,
-            "concurrency": args.concurrency,
-            "expires_at": deadline,
-            "role_inputs": role_refs,
-            "keep_pdf": config["keep_pdf"],
-            "memory_dir": config.get("memory_dir"),
-            "memory_project_comment": config.get("memory_project_comment"),
-            "max_revision_rounds": config["max_revision_rounds"],
-        }
-        if explicit:
-            intent.update(
-                selection_mode="explicit-scope",
-                scope_manifest=config["scope_manifest"],
-                prior_results=config["prior_results"],
-            )
-        n.save_new(invocation / "intent.json", intent)
-        intent_ref = state_ref(invocation / "intent.json")
-    else:
-        invocation = continuation["invocation"] / "continuations" / uuid.uuid4().hex
-        selection_ref, intent_ref = (
-            continuation["selection_ref"],
-            continuation["intent_ref"],
-        )
-        n.require(role_refs == continuation["intent"]["role_inputs"])
-    passive = (
-        campaign.passive_items()
-        if campaign is not None
-        else {}
-        if continuation is None
-        else continuation.get("passive_items", {})
-    )
-    pdf_plan, candidates = native_pdf_inputs(
-        args,
-        intent_ref,
-        selection_ref,
-        passive,
-        terminal_observation=None
-        if continuation is None
-        else continuation.get("_native_terminal_observation"),
-    )
-    # Validate the SAME coordinator contract before consuming a native handoff.
-    native_progress("startup", "started", stage="coordinator-membership")
-    active_passive, membership = coordinator_membership(
-        {**config, "invocation_intent": intent_ref, "selection_ref": selection_ref},
-        rows,
-        passive,
-        campaign.checkpoints()
-        if campaign is not None
-        else {}
-        if continuation is None
-        else continuation.get("final_checkpoint", {}),
-        pdf_readmission_plan=pdf_plan,
-        terminal_observation=None
-        if continuation is None
-        else continuation.get("_native_terminal_observation"),
-    )
-    n.require(set(membership["candidate_keys"]) == candidates)
-    native_progress("startup", "completed", stage="coordinator-membership")
-    from millefeuille.domain.parallel_stage_receipts import historical_binding_preflight
-
-    historical_binding_preflight(
-        rows,
-        campaign.checkpoints()
-        if campaign is not None
-        else {}
-        if continuation is None
-        else continuation.get("final_checkpoint", {}),
-        campaign.original_args.resume_producer_source
-        if campaign is not None and campaign.observation is not None
-        else args.resume_producer_source
-        if continuation is not None
-        else Path(__file__).resolve().parents[2],
-    )
-    # Existing ownership fences record real invocation provenance, NOT approval.
-    execution_policy = {
-        "concurrency": args.concurrency,
-        "max_revision_rounds": config["max_revision_rounds"],
-        "selected_keys": [row["item_key"] for row in rows],
-        "max_papers": len(rows),
-    }
-    if continuation is None:
-        if campaign is None:
-            fence(
-                store,
-                intent_ref["path"],
-                execution_policy["selected_keys"],
-                execution_policy,
-            )
-        else:
-            campaign.birth(invocation, intent_ref, rows, config)
-    else:
-        for original_fence in continuation["fences"].values():
-            n.require(state_ref(original_fence["path"]) == original_fence)
-    policy = root / "PIPELINE-POLICY.json"
-    # Preserve historical policy artifacts; their former controller fields are
-    # not a prerequisite or permission gate for ordinary native processing.
-    if not policy.exists():
-        n.save_new(
-            policy,
-            {
-                "concurrency": args.concurrency,
-                "max_revision_rounds": config["max_revision_rounds"],
-            },
-        )
-    if continuation is not None:
-        from millefeuille.domain.ordinary_continue import FINAL_TAIL_STATE, begin
-
-        previous_fences = {
-            row["item_key"]: state_ref(
-                store
-                / "paper-lifecycle-ownership"
-                / (library + "-" + row["item_key"] + ".json")
-            )
-            for row in rows
-        }
-        n.require(previous_fences == continuation["fences"])
-        native_progress("startup", "started", stage="handoff")
-        begin(
-            continuation,
-            invocation,
-            deadline,
-            previous_fences,
-            baseline_lease=baseline_lease,
-        )
-        native_progress("startup", "completed", stage="handoff")
+    if cold is None:
+        native_progress("startup", "started", stage="retained-scope")
         current = capture_retained_scope(
             library_id=library, roots=roots, taxonomy_store=store
         )
-        config["held_output_dir"] = str(invocation / "held")
-        Path(config["held_output_dir"]).mkdir(mode=0o700)
-    events = invocation / "events"
-    events.mkdir(mode=0o700)
-    config["invocation_intent"] = intent_ref
-    config["selection_ref"] = selection_ref
-    from millefeuille.domain.ordinary_retained import (
-        capture as capture_guard,
-    )
-    from millefeuille.domain.ordinary_retained import publishing, retiring
-    from millefeuille.domain.ordinary_retained import (
-        validate as settle_custody,
-    )
+        native_progress("startup", "completed", stage="retained-scope")
+        if continuation is None:
+            validate_selection(snapshot, **{**bounds, "retained_scope": current})
+            if campaign is None or campaign.observation is None:
+                check_pause(Path(config["shared_stop"]))
+            else:
+                from millefeuille.domain.pipeline_guards import marker_identity
 
-    downloads = (
-        campaign.downloads()
-        if campaign is not None
-        else continuation.get("downloads", {})
-        if continuation is not None
-        else {}
-    )
-    guard_scope = current
-    if downloads:
-        owned_papers = [Path(value["paper"]) for value in downloads.values()]
-        guard_scope = {
-            **current,
-            "records": [
-                record
-                for record in current["records"]
-                if not any(
-                    Path(record["path"]).is_relative_to(paper) for paper in owned_papers
+                # The old root remains separately locked/read-only. Its PAUSE is
+                # never moved to the NEW campaign or exempted there.
+                campaign.revalidate()
+                check_pause(root / "PAUSE")
+                check_pause(Path(config["shared_stop"]))
+        else:
+            from millefeuille.domain.ordinary_continue import current_scope
+
+            current_scope(continuation, current)
+        if continuation is None:
+            check(
+                root,
+                store,
+                args.concurrency,
+                1,
+                ignore_pause=False,
+            )
+        else:
+            # Only this reconciled old stop is exempt during read-only disk preflight.
+            # begin() must still archive that exact marker; later checks stay normal.
+            from millefeuille.domain.pipeline_guards import marker_identity
+
+            n.require(marker_identity(root / "PAUSE") == continuation["pause"])
+            check(root, store, args.concurrency, 1, ignore_pause=True)
+            n.require(marker_identity(root / "PAUSE") == continuation["pause"])
+        for row in rows:
+            writeback_preflight(process_args(config, row, deferred=False))
+        role_refs = [state_ref(store / "initialization.json")]
+        role_refs.extend(state_ref(path) for path in config["historical_taxonomy"])
+        if continuation is None:
+            invocation = root / "ordinary-invocations" / uuid.uuid4().hex
+            invocation.mkdir(mode=0o700, parents=True)
+            saved = save_selection(invocation / "selection.json", snapshot)
+            selection_ref = state_ref(saved["path"])
+            intent = {
+                "schema": "millefeuille-ordinary-cli-intent/v1",
+                "operation": "process-full",
+                "live": args.live,
+                "writeback": args.writeback,
+                "tag": args.tag,
+                "selection": selection_ref,
+                "keys": [r["item_key"] for r in rows],
+                "library_id": library,
+                "output_dir": config["output_dir"],
+                "taxonomy_store": config["taxonomy_store"],
+                "roots": roots,
+                "max_items": args.max_items,
+                "batch_size": args.batch_size,
+                "concurrency": args.concurrency,
+                "expires_at": deadline,
+                "role_inputs": role_refs,
+                "keep_pdf": config["keep_pdf"],
+                "memory_dir": config.get("memory_dir"),
+                "memory_project_comment": config.get("memory_project_comment"),
+                "max_revision_rounds": config["max_revision_rounds"],
+            }
+            if explicit:
+                intent.update(
+                    selection_mode="explicit-scope",
+                    scope_manifest=config["scope_manifest"],
+                    prior_results=config["prior_results"],
                 )
-            ],
+            n.save_new(invocation / "intent.json", intent)
+            intent_ref = state_ref(invocation / "intent.json")
+        else:
+            invocation = continuation["invocation"] / "continuations" / uuid.uuid4().hex
+            selection_ref, intent_ref = (
+                continuation["selection_ref"],
+                continuation["intent_ref"],
+            )
+            n.require(role_refs == continuation["intent"]["role_inputs"])
+        passive = (
+            campaign.passive_items()
+            if campaign is not None
+            else {}
+            if continuation is None
+            else continuation.get("passive_items", {})
+        )
+        pdf_plan, candidates = native_pdf_inputs(
+            args,
+            intent_ref,
+            selection_ref,
+            passive,
+            terminal_observation=None
+            if continuation is None
+            else continuation.get("_native_terminal_observation"),
+        )
+        # Validate the SAME coordinator contract before consuming a native handoff.
+        native_progress("startup", "started", stage="coordinator-membership")
+        active_passive, membership = coordinator_membership(
+            {**config, "invocation_intent": intent_ref, "selection_ref": selection_ref},
+            rows,
+            passive,
+            campaign.checkpoints()
+            if campaign is not None
+            else {}
+            if continuation is None
+            else continuation.get("final_checkpoint", {}),
+            pdf_readmission_plan=pdf_plan,
+            terminal_observation=None
+            if continuation is None
+            else continuation.get("_native_terminal_observation"),
+        )
+        n.require(set(membership["candidate_keys"]) == candidates)
+        native_progress("startup", "completed", stage="coordinator-membership")
+        from millefeuille.domain.parallel_stage_receipts import (
+            historical_binding_preflight,
+        )
+
+        historical_binding_preflight(
+            rows,
+            campaign.checkpoints()
+            if campaign is not None
+            else {}
+            if continuation is None
+            else continuation.get("final_checkpoint", {}),
+            campaign.original_args.resume_producer_source
+            if campaign is not None and campaign.observation is not None
+            else args.resume_producer_source
+            if continuation is not None
+            else Path(__file__).resolve().parents[2],
+        )
+        # Existing ownership fences record real invocation provenance, NOT approval.
+        execution_policy = {
+            "concurrency": args.concurrency,
+            "max_revision_rounds": config["max_revision_rounds"],
+            "selected_keys": [row["item_key"] for row in rows],
+            "max_papers": len(rows),
         }
-    native_progress("startup", "started", stage="retained-guard")
-    retained_guard = capture_guard(guard_scope, config, rows, events)
-    native_progress("startup", "completed", stage="retained-guard")
-    if continuation is not None:
-        retained_guard["reconciled_holds"] = continuation["holds"]
+        if continuation is None:
+            if campaign is None:
+                fence(
+                    store,
+                    intent_ref["path"],
+                    execution_policy["selected_keys"],
+                    execution_policy,
+                )
+            else:
+                campaign.birth(invocation, intent_ref, rows, config)
+        else:
+            for original_fence in continuation["fences"].values():
+                n.require(state_ref(original_fence["path"]) == original_fence)
+        policy = root / "PIPELINE-POLICY.json"
+        # Preserve historical policy artifacts; their former controller fields are
+        # not a prerequisite or permission gate for ordinary native processing.
+        if not policy.exists():
+            n.save_new(
+                policy,
+                {
+                    "concurrency": args.concurrency,
+                    "max_revision_rounds": config["max_revision_rounds"],
+                },
+            )
+        if continuation is not None:
+            from millefeuille.domain.ordinary_continue import FINAL_TAIL_STATE, begin
+
+            previous_fences = {
+                row["item_key"]: state_ref(
+                    store
+                    / "paper-lifecycle-ownership"
+                    / (library + "-" + row["item_key"] + ".json")
+                )
+                for row in rows
+            }
+            n.require(previous_fences == continuation["fences"])
+            native_progress("startup", "started", stage="handoff")
+            begin(
+                continuation,
+                invocation,
+                deadline,
+                previous_fences,
+                baseline_lease=baseline_lease,
+            )
+            native_progress("startup", "completed", stage="handoff")
+            current = capture_retained_scope(
+                library_id=library, roots=roots, taxonomy_store=store
+            )
+            config["held_output_dir"] = str(invocation / "held")
+            Path(config["held_output_dir"]).mkdir(mode=0o700)
+        events = invocation / "events"
+        events.mkdir(mode=0o700)
+        config["invocation_intent"] = intent_ref
+        config["selection_ref"] = selection_ref
+        from millefeuille.domain.ordinary_retained import (
+            capture as capture_guard,
+        )
+        from millefeuille.domain.ordinary_retained import publishing, retiring
+        from millefeuille.domain.ordinary_retained import (
+            validate as settle_custody,
+        )
+
+        downloads = (
+            campaign.downloads()
+            if campaign is not None
+            else continuation.get("downloads", {})
+            if continuation is not None
+            else {}
+        )
+        guard_scope = current
+        if downloads:
+            owned_papers = [Path(value["paper"]) for value in downloads.values()]
+            guard_scope = {
+                **current,
+                "records": [
+                    record
+                    for record in current["records"]
+                    if not any(
+                        Path(record["path"]).is_relative_to(paper)
+                        for paper in owned_papers
+                    )
+                ],
+            }
+        native_progress("startup", "started", stage="retained-guard")
+        retained_guard = capture_guard(guard_scope, config, rows, events)
+        native_progress("startup", "completed", stage="retained-guard")
+        if continuation is not None:
+            retained_guard["reconciled_holds"] = continuation["holds"]
+            from millefeuille.domain.ordinary_retained import ref as custody_ref
+
+            record_name = continuation.get("record_name", "not-started.json")
+            field = (
+                "continuation_record"
+                if downloads
+                or continuation.get("checkpoint") == "MIXED_WAVE_SAME_INTENT"
+                else "not_started"
+            )
+            retained_guard[field] = custody_ref(invocation / record_name)
+            if continuation.get("checkpoint") == FINAL_TAIL_STATE:
+                # Original native empty directories remain immutable at every later
+                # admission, settlement and PDF-retirement validation.
+                retained_guard["dirs"].extend(
+                    continuation["native_empty_directories"].values()
+                )
+                if "native_final_failure" in continuation:
+                    failure = continuation["native_final_failure"]
+                    retained_guard["native_final_failure"] = failure
+                    retained_guard["dirs"].append(failure["directory"])
+            if downloads:
+                retained_guard["reservation_continuations"] = downloads
+                retained_guard["continuation_history"] = [
+                    *continuation["history"],
+                    custody_ref(invocation / "original-PAUSE"),
+                ]
+        if continuation is not None and "baseline_receipt" in continuation:
+            proof = continuation["mixed_plan"]["prospective_baseline"]
+            from millefeuille.domain.ordinary_mixed_resume import validate_baseline
+
+            validate_baseline(proof)
+            retained_guard["pins"].extend(
+                [*proof["pins"], continuation["baseline_receipt"]]
+            )
+            retained_guard["dirs"].extend(proof["directories"])
+            retained_guard["prospective_baseline"] = continuation["baseline_receipt"]
+        if (
+            continuation is not None
+            and "baseline_receipt" not in continuation
+            and continuation.get("mixed_plan", {})
+            .get("metadata_only_recovery", {})
+            .get("schema")
+            == "millefeuille-native-metadata-only-preserved-seed-prefix-recovery/v2"
+        ):
+            # Carry ONLY the SAME already-established immutable proof into this NEW
+            # guard. No approve/establish call, consumed approval, old pointer pin,
+            # old guard edit, old producer restoration, or prospective adoption.
+            from millefeuille.domain.ordinary_mixed_resume import (
+                inherited_established_baseline,
+            )
+
+            retained_guard["prospective_baseline"] = inherited_established_baseline(
+                retained_guard
+            )
+        if (
+            continuation is not None
+            and continuation.get("mixed_plan", {}).get("terminal_recovery") is not None
+        ):
+            from millefeuille.domain.ordinary_stopped_terminal import projection
+
+            closure = continuation["mixed_plan"]["terminal_recovery"]["closure"]
+            facts = projection(closure, rows=rows, current_invocation=invocation)
+            retained_guard["stopped_terminal_closure"] = closure
+            retained_guard["prospective_baseline"] = facts["original_baseline_full"]
+        if campaign is not None:
+            campaign.decorate_guard(retained_guard, None, None)
+        n.save_new(invocation / "retained-guard.json", retained_guard)
+        retained_guard_ref = state_ref(
+            invocation / "retained-guard.json"
+        )  # canonical wire pair
         from millefeuille.domain.ordinary_retained import ref as custody_ref
 
-        record_name = continuation.get("record_name", "not-started.json")
-        field = (
-            "continuation_record"
-            if downloads or continuation.get("checkpoint") == "MIXED_WAVE_SAME_INTENT"
-            else "not_started"
-        )
-        retained_guard[field] = custody_ref(invocation / record_name)
-        if continuation.get("checkpoint") == FINAL_TAIL_STATE:
-            # Original native empty directories remain immutable at every later
-            # admission, settlement and PDF-retirement validation.
-            retained_guard["dirs"].extend(
-                continuation["native_empty_directories"].values()
-            )
-            if "native_final_failure" in continuation:
-                failure = continuation["native_final_failure"]
-                retained_guard["native_final_failure"] = failure
-                retained_guard["dirs"].append(failure["directory"])
-        if downloads:
-            retained_guard["reservation_continuations"] = downloads
-            retained_guard["continuation_history"] = [
-                *continuation["history"],
-                custody_ref(invocation / "original-PAUSE"),
-            ]
-    if continuation is not None and "baseline_receipt" in continuation:
-        proof = continuation["mixed_plan"]["prospective_baseline"]
-        from millefeuille.domain.ordinary_mixed_resume import validate_baseline
+        retained_guard_custody_ref = custody_ref(
+            invocation / "retained-guard.json"
+        )  # captured at birth
+        if baseline_lease is not None:
+            # Exact pointer and authority inputs are now native admission pins.
+            baseline_lease.close()
+        custody, entered = adopted_custody(downloads)
+    else:
+        # The capsule was observed under the current native owner before any
+        # credential/effect admission. Never create a new intent/selection.
+        from millefeuille.domain.native_campaign_checkpoint import begin
 
-        validate_baseline(proof)
-        retained_guard["pins"].extend(
-            [*proof["pins"], continuation["baseline_receipt"]]
+        n.require(campaign is not None and continuation is None)
+        invocation = cold["invocation"]
+        retained_guard = cold["guard"]
+        retained_guard_custody_ref = cold["guard_ref"]
+        retained_guard_ref = state_ref(invocation / "retained-guard.json")
+        intent_ref = cold["value"]["intent"]
+        selection_ref = cold["value"]["selection"]
+        intent = n.load(intent_ref["path"])
+        role_refs = intent["role_inputs"]
+        expected = {
+            **config,
+            "invocation_intent": intent_ref,
+            "selection_ref": selection_ref,
+        }
+        n.require(retained_guard["config"] == expected)
+        config = dict(retained_guard["config"])
+        custody, entered = cold["custody"], cold["entered"]
+        downloads = retained_guard.get("reservation_continuations", {})
+        pdf_plan = n.load(invocation / "native-stage-recipe.json").get(
+            "pdf_readmission_plan"
         )
-        retained_guard["dirs"].extend(proof["directories"])
-        retained_guard["prospective_baseline"] = continuation["baseline_receipt"]
-    if (
-        continuation is not None
-        and "baseline_receipt" not in continuation
-        and continuation.get("mixed_plan", {})
-        .get("metadata_only_recovery", {})
-        .get("schema")
-        == "millefeuille-native-metadata-only-preserved-seed-prefix-recovery/v2"
-    ):
-        # Carry ONLY the SAME already-established immutable proof into this NEW
-        # guard. No approve/establish call, consumed approval, old pointer pin,
-        # old guard edit, old producer restoration, or prospective adoption.
-        from millefeuille.domain.ordinary_mixed_resume import (
-            inherited_established_baseline,
-        )
+        active_passive = campaign.passive_items()
+        events = Path(retained_guard["events"])
+        from millefeuille.domain.ordinary_retained import publishing, retiring
+        from millefeuille.domain.ordinary_retained import ref as custody_ref
+        from millefeuille.domain.ordinary_retained import validate as settle_custody
 
-        retained_guard["prospective_baseline"] = inherited_established_baseline(
-            retained_guard
-        )
-    if (
-        continuation is not None
-        and continuation.get("mixed_plan", {}).get("terminal_recovery") is not None
-    ):
-        from millefeuille.domain.ordinary_stopped_terminal import projection
-
-        closure = continuation["mixed_plan"]["terminal_recovery"]["closure"]
-        facts = projection(closure, rows=rows, current_invocation=invocation)
-        retained_guard["stopped_terminal_closure"] = closure
-        retained_guard["prospective_baseline"] = facts["original_baseline_full"]
-    if campaign is not None:
-        campaign.decorate_guard(retained_guard, None, None)
-    n.save_new(invocation / "retained-guard.json", retained_guard)
-    retained_guard_ref = state_ref(
-        invocation / "retained-guard.json"
-    )  # canonical wire pair
-    from millefeuille.domain.ordinary_retained import ref as custody_ref
-
-    retained_guard_custody_ref = custody_ref(
-        invocation / "retained-guard.json"
-    )  # captured at birth
-    if baseline_lease is not None:
-        # Exact pointer and authority inputs are now native admission pins.
-        baseline_lease.close()
-    custody, entered = adopted_custody(downloads)
+        begin(cold, campaign)
     stages = (
         "discovery",
         "ocr",
@@ -1416,20 +1480,24 @@ def execute_selected(
             eligible=len(active_rows),
             passive=len(active_passive),
         )
-        native_recipe = recipe(
-            invocation / "native-stage-recipe.json",
-            config,
-            active_rows,
-            original_intent=intent_ref,
-            selection=selection_ref,
-            producer_source=args.resume_producer_source
-            if continuation is not None
-            else Path(__file__).resolve().parents[2],
-            current_invocation=state_ref(invocation / "intent.json")
-            if (invocation / "intent.json").exists()
-            else state_ref(invocation / continuation["record_name"]),
-            pdf_readmission_plan=pdf_plan,
-            stopped_terminal_closure=retained_guard.get("stopped_terminal_closure"),
+        native_recipe = (
+            cold["value"]["recipe"]
+            if cold is not None
+            else recipe(
+                invocation / "native-stage-recipe.json",
+                config,
+                active_rows,
+                original_intent=intent_ref,
+                selection=selection_ref,
+                producer_source=args.resume_producer_source
+                if continuation is not None
+                else Path(__file__).resolve().parents[2],
+                current_invocation=state_ref(invocation / "intent.json")
+                if (invocation / "intent.json").exists()
+                else state_ref(invocation / continuation["record_name"]),
+                pdf_readmission_plan=pdf_plan,
+                stopped_terminal_closure=retained_guard.get("stopped_terminal_closure"),
+            )
         )
         custody.enable_parallel()
         producer = open_producer(
@@ -1454,10 +1522,28 @@ def execute_selected(
                     readmission_plan=pdf_plan,
                 )
                 epochs.driver = driver
+                if cold is not None:
+                    epochs.restore_cold(cold)
+                    factory.restore_cold(cold["value"]["coordinator"])
                 staged = factory.callbacks()
                 staged["credential_boundary"] = epochs.boundary
                 staged["credential_cut_due"] = epochs.due
                 native_progress("startup", "completed", stage="coordinator")
+                prior_outcomes = {}
+                if campaign is not None:
+                    from millefeuille.domain.native_prior_publication import reconcile
+
+                    prior_outcomes = asyncio.run(
+                        reconcile(
+                            campaign,
+                            invocation,
+                            roots,
+                            admit=integrity,
+                            sequence=0
+                            if cold is None
+                            else cold["value"]["sequence"] + 1,
+                        )
+                    )
                 items = coordinate(
                     config,
                     rows,
@@ -1475,8 +1561,9 @@ def execute_selected(
                     staged=staged,
                     review_workers=args.concurrency,
                 )
+                items = [prior_outcomes.get(item["item_key"], item) for item in items]
         finally:
-            close_producer(producer)
+            n.require(epochs.workers == 0)
         reporting_error = None
         reporting_error_locations = []
         try:
@@ -1577,7 +1664,24 @@ def execute_selected(
             else "not-claimed",
             "exit_code": 0 if complete else 1 if isolated_only else 2,
         }
-        n.save_new(invocation / "result.json", report)
+        if campaign is not None:
+            report["explicit_scope"] = {
+                "parents": len(campaign.scope["input"]["parents"]),
+                "scope_reference": campaign.scope["input_ref"],
+                "prior_provenance": campaign.prior_payload(),
+                "historical_publication_is_new_epoch_success": False,
+                "cold_continuation": cold is not None,
+            }
+        result_path = invocation / (
+            "result.json"
+            if cold is None
+            else "cold-result-" + str(cold["value"]["sequence"] + 1).zfill(6) + ".json"
+        )
+        n.save_new(result_path, report)
+        if campaign is not None:
+            from millefeuille.domain.native_campaign_checkpoint import emit
+
+            report["native_cold_checkpoint"] = emit(factory, epochs)
         native_progress(
             "result",
             "returned",
@@ -1589,6 +1693,8 @@ def execute_selected(
         )
         return report
     finally:
+        if "producer" in locals():
+            close_producer(producer)
         if prior is None:
             os.environ.pop(bridge.ENV, None)
         else:

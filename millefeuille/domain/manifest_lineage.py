@@ -20,6 +20,13 @@ def validate(run_dir, *, require_pdf=True):
     paper = run.parent.parent
     raw = read_bytes(paper / "manifest.json")
     manifest = parse(raw)
+    if (
+        manifest.get("schema_version")
+        == "millefeuille-native-known-partial-source-pack/v1"
+    ):
+        from millefeuille.domain.known_partial_source import validate_manifest
+
+        return validate_manifest(run, require_pdf=require_pdf)
     if manifest.get("schema_version") == "millefeuille-native-imported-source-pack/v1":
         from millefeuille.domain.native_science_import import validate_manifest
 

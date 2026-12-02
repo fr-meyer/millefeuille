@@ -30,6 +30,10 @@ _CACHE = ContextVar("millefeuille_evidence_reads", default=None)
 _MAX_BYTES = 32 * 1024**2
 _MAX_ENTRY_BYTES = 2 * 1024**2
 _MAX_ENTRIES = 2048
+# Closed campaign evidence exceeds the raw-byte LRU. Digest entries contain no
+# paper text or authority, still require same-fd/full10 and named-path checks,
+# and die with this invocation. Keep raw-byte bounds unchanged.
+_MAX_DIGESTS = 32768
 
 
 def identity(info):
@@ -59,7 +63,7 @@ class _Reads:
             if digest is not None:
                 self.digests[key] = digest
                 self.digests.move_to_end(key)
-                while len(self.digests) > _MAX_ENTRIES:
+                while len(self.digests) > _MAX_DIGESTS:
                     self.digests.popitem(last=False)
             if raw is not None and len(raw) <= _MAX_ENTRY_BYTES:
                 old = self.raw.pop(key, None)

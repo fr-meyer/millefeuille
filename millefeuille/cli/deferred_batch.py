@@ -318,6 +318,40 @@ def science_observations(items, *, completed_checkpoints=None, preserved_items=N
         run = Path(receipt["run_dir"])
         binding = receipt["binding"]
         n.require(binding["item_key"] == item["item_key"])
+        if (run / "native-science-import.json").exists():
+            from millefeuille.domain.native_science_import import prior
+
+            descriptor, original_run = prior(run)
+            original = descriptor["checkpoint"]
+            old_item = {
+                "item_key": item["item_key"],
+                "science_receipt": original["science_receipt"],
+            }
+            inherited = science_observations(
+                [old_item],
+                completed_checkpoints={item["item_key"]: original}
+                if original["mode"] == "completed-preserved"
+                else {},
+                preserved_items={item["item_key"]: old_item},
+            )
+            n.require(len(inherited) == 1 and inherited[0]["science_reused"] is True)
+            observed = inherited[0]
+            n.require(observed["request_id"] not in seen_requests)
+            n.require(str(original_run) not in seen_runs)
+            seen_requests.add(observed["request_id"])
+            seen_runs.add(str(original_run))
+            observations.append(
+                {
+                    **observed,
+                    "current_run_dir": str(run),
+                    "native_science_import": state_ref(
+                        run / "native-science-import.json"
+                    ),
+                    "new_scientific_execution": False,
+                    "current_paid_pair_count": 0,
+                }
+            )
+            continue
         n.require(str(run) not in seen_runs)
         seen_runs.add(str(run))
         root = run.parent.parent / "pipeline-observations"
@@ -698,7 +732,16 @@ def coordinate(
     if staged is not None:
         n.require(config.get("stage_scheduler") == "parallel-eventual-taxonomy/v1")
     preserved = passive_items or {}
-    if preserved or pdf_readmission_plan is not None:
+    if (preserved or pdf_readmission_plan is not None) and config.get(
+        "selection_mode"
+    ) == "explicit-scope":
+        from millefeuille.domain.native_full_scope_campaign import (
+            validate_coordinator_passive,
+        )
+
+        n.require(pdf_readmission_plan is None)
+        validate_coordinator_passive(config, rows, preserved)
+    elif preserved or pdf_readmission_plan is not None:
         n.require(continuation_record is not None)
         from millefeuille.domain.ordinary_continue import json_reference
 
@@ -930,7 +973,10 @@ def coordinate(
         n.require(len(row_map) == len(rows))
         stage_execution_pins = source_pins()
         stage_items = {}
-        sequence = dict.fromkeys(row_map, 0)
+        offsets = staged.get("journal_offsets", {})
+        n.require(set(offsets) <= set(row_map))
+        n.require(all(type(v) is int and v >= 0 for v in offsets.values()))
+        sequence = {key: offsets.get(key, 0) for key in row_map}
 
         def inspect(row, reference, phase):
             # The dependency's native reader MUST authenticate real immutable

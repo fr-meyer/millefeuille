@@ -7,11 +7,15 @@ from millefeuille.domain import standalone_writeback as n
 PUBLICATION_SUCCESSES = (
     "scientific-publication-verified-pdf-retained",
     "scientific-publication-verified-no-local-pdf",
+    "historical-publication-current-outcome-verified",
 )
 
 
 def publication_success(status):
-    """Both exact genuine successes, never partial/failed/UNKNOWN flags."""
+    """Genuine current publications or independently reconciled accepted history.
+
+    Historical outcome success does not assert a current final epoch.
+    """
     return type(status) is str and status in PUBLICATION_SUCCESSES
 
 

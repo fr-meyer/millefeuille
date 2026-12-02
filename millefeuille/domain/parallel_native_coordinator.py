@@ -59,6 +59,46 @@ class NativeCoordinator:
             type(self.config["concurrency"]) is int and self.config["concurrency"] > 0
         )
         n.require(self.config["concurrency"] == self.recipe["aggregate_concurrency"])
+        import threading
+
+        self._cold_lock = threading.RLock()
+        self._cold = {
+            "phases": {},
+            "close": {},
+            "freeze": {},
+            "adjudicate": {},
+            "sequences": {},
+        }
+
+    def cold_state(self):
+        import copy
+
+        with self._cold_lock:
+            return {
+                "bindings": copy.deepcopy(self.bindings),
+                "checkpoints": copy.deepcopy(self.checkpoints),
+                "state": copy.deepcopy(self._cold),
+            }
+
+    def restore_cold(self, state):
+        n.require(not self.bindings)
+        n.require(set(state) == {"bindings", "checkpoints", "state"})
+        n.require(set(state["bindings"]) <= set(self.rows))
+        for key, reference in state["bindings"].items():
+            binding = j.verify_binding(reference)
+            n.require(
+                binding["item_key"] == key and binding["recipe"] == self.producer.recipe
+            )
+        self.bindings = state["bindings"]
+        n.require(self.checkpoints == state["checkpoints"])
+        self._cold = state["state"]
+        n.require(
+            set(self._cold) == {"phases", "close", "freeze", "adjudicate", "sequences"}
+        )
+        for key, phases in list(self._cold["phases"].items()):
+            n.require(key in self.rows and set(phases) <= {"provisional", "reconciled"})
+            for phase, reference in list(phases.items()):
+                self.verify(self.rows[key], reference, phase)
 
     def callbacks(self):
         def _step_callbacks():
@@ -76,6 +116,7 @@ class NativeCoordinator:
             return steps
 
         return {
+            "journal_offsets": dict(self._cold["sequences"]),
             "seed": self.seed,
             "verify": self.verify,
             "steps": _step_callbacks(),
@@ -146,6 +187,9 @@ class NativeCoordinator:
             "schema": "millefeuille-native-coordinator-event/v1",
             "item_key": key,
         }
+        if payload.get("sequence") is not None:
+            with self._cold_lock:
+                self._cold["sequences"][key] = payload["sequence"]
         reference = payload.get("input")
         binding_ref = self.bindings.get(key)
         if reference is not None:
@@ -279,6 +323,10 @@ class NativeCoordinator:
     def seed(self, row, phase, prior, checkpoint, continuation, frozen):
         key = row["item_key"]
         n.require(self.rows[key] == row and phase in ("provisional", "reconciled"))
+        saved = self._cold["phases"].get(key, {}).get(phase)
+        if saved is not None:
+            self.verify(row, saved, phase)
+            return saved
         n.require(checkpoint == self.checkpoints.get(key))
         if phase == "reconciled":
             n.require(frozen["state"] == "FINAL_SNAPSHOT_FROZEN")
@@ -393,9 +441,21 @@ class NativeCoordinator:
         else:
             value = self.driver.inspect(reference)
         n.require(value["item_key"] == row["item_key"] and value["phase"] == phase)
+        with self._cold_lock:
+            self._cold["phases"].setdefault(row["item_key"], {})[phase] = reference
         return value
 
     def close(self, references):
+        identity = n.digest(sorted(references, key=n.digest))
+        if identity in self._cold["close"]:
+            result = self._cold["close"][identity]
+            self._collection(result)
+            return result
+        result = self._close(references)
+        self._cold["close"][identity] = result
+        return result
+
+    def _close(self, references):
         closed = []
         refused = []
         members = []
@@ -450,6 +510,9 @@ class NativeCoordinator:
         return value
 
     def adjudications(self, closed):
+        if n.digest(closed) in self._cold["freeze"]:
+            self._collection(closed)
+            return ()
         value = self._collection(closed)
         plan = c.epoch_reconcile_plan(
             value["pending"][0], self.config["taxonomy_store"]
@@ -499,6 +562,17 @@ class NativeCoordinator:
                         self.driver._local.epoch_task = previous
 
     def adjudicate(self, task):
+        identity = n.digest(task)
+        if identity in self._cold["adjudicate"]:
+            result = self._cold["adjudicate"][identity]
+            n.require(result["task"] == task)
+            j._epoch_task_record(result["proof"])
+            return result
+        result = self._adjudicate(task)
+        self._cold["adjudicate"][identity] = result
+        return result
+
+    def _adjudicate(self, task):
         with self._epoch_scope(task) as proof:
             transport = NativeTransports(
                 self.config,
@@ -517,6 +591,20 @@ class NativeCoordinator:
             return {"task": task, "result": result, "proof": proof}
 
     def freeze(self, closed, adjudications):
+        identity = n.digest(closed)
+        if identity in self._cold["freeze"]:
+            self._collection(closed)
+            result = self._cold["freeze"][identity]
+            if result["state"] == "FINAL_SNAPSHOT_FROZEN":
+                c._epoch_document(result["epoch"])
+            else:
+                self._collection(result)
+            return result
+        result = self._freeze(closed, adjudications)
+        self._cold["freeze"][identity] = result
+        return result
+
+    def _freeze(self, closed, adjudications):
         value = self._collection(closed)
         current = c.epoch_reconcile_plan(
             value["pending"][0], self.config["taxonomy_store"]

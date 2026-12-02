@@ -12,6 +12,10 @@ from millefeuille.domain.postrun_reuse import _ref
 
 
 def original(run):
+    if (Path(run) / "known-partial-source.json").exists():
+        from millefeuille.domain.known_partial_source import original_note
+
+        return original_note(run)
     from millefeuille.domain.native_science_import import prior
     from millefeuille.domain.ordinary_mixed_resume import verify_completed_checkpoint
 
