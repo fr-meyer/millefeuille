@@ -367,8 +367,15 @@ def _validate(value, custody, current_key, entered):
                         n.require(str(successor) in original)
                 continue
             if path.name.endswith(".successors"):
-                # Empty new selected-key successor namespace is custody drift.
-                n.require(False)
+                # Only the closed-native campaign birth may add an immutable
+                # successor. Passive UNKNOWN keys never enter this allowlist.
+                n.require(str(path) in value.get("campaign_successor_dirs", ()))
+                n.require(
+                    value["campaign_prior"]["dispositions"][key]["kind"]
+                    in ("initial-admission", "qualified-science")
+                )
+                for successor in bounded(path, budget):
+                    n.require(str(successor) in original)
             else:
                 n.require(
                     str(path)
@@ -385,6 +392,10 @@ def _validate(value, custody, current_key, entered):
         _check_metadata_progress(pending)
     for row in value["rows"]:
         key = row["item_key"]
+        if key in value.get("campaign_passive", ()):
+            # Already protected by the full immutable original census above;
+            # no worker/effect capability is ever issued for a passive row.
+            continue
         if key in custody.inert_metadata:
             if (
                 custody.inert_metadata[key]["checkpoint"]["mode"]
@@ -526,8 +537,17 @@ def _validate(value, custody, current_key, entered):
             ordinary_bindings,
         )
 
-        ordinary_bindings(observed, tag=config["tag"], library_id=library)
-        ordinary_bindings(row["selected"], tag=config["tag"], library_id=library)
+        if config.get("selection_mode") == "explicit-scope":
+            from millefeuille.domain.full_scope_selection import (
+                explicit_single_bindings,
+            )
+
+            n.require(config["tag"] is None)
+            explicit_single_bindings(observed, library_id=library)
+            explicit_single_bindings(row["selected"], library_id=library)
+        else:
+            ordinary_bindings(observed, tag=config["tag"], library_id=library)
+            ordinary_bindings(row["selected"], tag=config["tag"], library_id=library)
         n.require(
             {child["key"]: child["data"] for child in children_records(observed)}
             == {

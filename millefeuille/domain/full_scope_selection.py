@@ -315,7 +315,12 @@ def ordinary_single_row(
     require(tag is None, "Explicit selection cannot supply an input tag")
     _records(parent, children, library_id)
     _proof(parent, children, selected, library_id)
-    frozen = {**copy.deepcopy(selected), "attachment": copy.deepcopy(attachment)}
+    frozen = {
+        **copy.deepcopy(selected),
+        "attachment": copy.deepcopy(attachment),
+        "selection_mode": "explicit-scope",
+        "source_kind": "single",
+    }
     binding = explicit_single_bindings(frozen, library_id=library_id)
     identity = {
         k: binding[k]

@@ -70,8 +70,17 @@ def validate_options(args):
         n.require(type(value) is int and 1 <= value <= upper)
     n.require(args.concurrency <= args.batch_size <= args.max_items)
     n.require(args.library_type == "user" and args.taxonomy_store)
-    n.require(type(args.tag) is str and 0 < len(args.tag) <= 128)
-    n.require(not any(ord(c) < 32 for c in args.tag))
+    if getattr(args, "scope_manifest", None) is not None:
+        n.require(
+            args.tag is None
+            and not getattr(args, "exclude_tags", ())
+            and getattr(args, "continue_invocation", None) is None
+            and getattr(args, "item_key", None) is None
+            and getattr(args, "attachment_key", None) is None
+        )
+    else:
+        n.require(type(args.tag) is str and 0 < len(args.tag) <= 128)
+        n.require(not any(ord(c) < 32 for c in args.tag))
     n.require(not args.writeback or args.live)
     n.require(not args.live or args.writeback)
     n.require(not getattr(args, "legacy_analysis_only", False))
@@ -222,6 +231,15 @@ def declared_roots(args, library):
 
 
 def selection_bounds(args, library, retained):
+    if getattr(args, "scope_manifest", None) is not None:
+        from millefeuille.domain.full_scope_selection import load_scope_manifest
+        from millefeuille.domain.native_full_scope_campaign import (
+            selection_bounds as explicit_bounds,
+        )
+
+        return explicit_bounds(
+            load_scope_manifest(args.scope_manifest), library, args.max_items
+        )
     # This is the selector's existing bounded scan cap, not a new grant/cost limit.
     scan_limit = getattr(args, "scan_limit", 10000)
     n.require(type(scan_limit) is int and args.max_items <= scan_limit <= 100000)
@@ -236,7 +254,7 @@ def selection_bounds(args, library, retained):
 
 
 def operator_config(args, library):
-    return {
+    result = {
         "tag": args.tag,
         "library_id": library,
         "output_dir": str(n.safe_path(args.output_dir)),
@@ -257,6 +275,15 @@ def operator_config(args, library):
             str(n.safe_path(p)) for p in getattr(args, "historical_taxonomy", ())
         ],
     }
+    if getattr(args, "scope_manifest", None) is not None:
+        from millefeuille.domain.full_scope_selection import reference
+
+        result.update(
+            selection_mode="explicit-scope",
+            scope_manifest=reference(args.scope_manifest),
+            prior_results=[reference(p) for p in getattr(args, "prior_results", ())],
+        )
+    return result
 
 
 def runtime_config(args, library, *, intent=None):
@@ -364,6 +391,21 @@ def invocation_integrity(
     check(config["output_dir"], config["taxonomy_store"], workers, 1)
     for row in rows:
         key = row["item_key"]
+        if retained is not None and key in retained.get("campaign_passive", ()):
+            n.require(
+                config.get("selection_mode") == "explicit-scope" and current_key != key
+            )
+            passive_fence = retained.get("campaign_passive_fences", {}).get(key)
+            path = (
+                Path(config["taxonomy_store"])
+                / "paper-lifecycle-ownership"
+                / (config["library_id"] + "-" + key + ".json")
+            )
+            if passive_fence is None:
+                n.require(not path.exists() and not path.is_symlink())
+            else:
+                n.require(state_ref(path) == passive_fence)
+            continue
         for root in roots:
             if root != config["output_dir"]:
                 n.require(
@@ -374,7 +416,14 @@ def invocation_integrity(
         namespace = Path(config["taxonomy_store"]) / "paper-lifecycle-ownership"
         fence = namespace / (config["library_id"] + "-" + key + ".json")
         n.require(fence.exists())
-        actual = n.load(fence)
+        if config.get("selection_mode") == "explicit-scope":
+            from millefeuille.domain.native_full_scope_campaign import effective_fence
+
+            actual, successor_refs = effective_fence(config, key, intent_ref)
+            for successor_ref in successor_refs:
+                n.require(state_ref(successor_ref["path"]) == successor_ref)
+        else:
+            actual = n.load(fence)
         n.require(actual["output_dir"] == config["output_dir"])
         n.require(actual["authority_sha256"] == intent_ref["sha256"])
 
@@ -644,10 +693,22 @@ def execute(args):
             native_progress("startup", "started", stage="root-lock")
             root_owner_fd = ownership.enter_context(
                 root_lock(
-                    root, create=getattr(args, "continue_invocation", None) is None
+                    root,
+                    create=(
+                        getattr(args, "continue_invocation", None) is None
+                        and not (
+                            getattr(args, "scope_manifest", None) is not None
+                            and (root / "parallel-stage-owner.lock").exists()
+                        )
+                    ),
                 )
             )
             native_progress("startup", "completed", stage="root-lock")
+        if getattr(args, "scope_manifest", None) is not None:
+            from millefeuille.domain.native_full_scope_campaign import execute_locked
+
+            with command_credential_scope(args, "process") as owner:
+                return execute_locked(args, library, owner, roots, root_owner_fd)
         from millefeuille.domain import ordinary_nested_binding_resume as nested
 
         if nested.candidate(args):
@@ -823,6 +884,7 @@ def execute_selected(
     *,
     continuation=None,
     baseline_lease=None,
+    campaign=None,
 ):
     """Shared engine adapter; execute() owns credentials AND the output lock."""
     from functools import partial
@@ -840,6 +902,9 @@ def execute_selected(
     from millefeuille.domain import batch_reporting
     from millefeuille.domain import native_sdk_bridge as bridge
     from millefeuille.domain.deferred_execution import callback_scope
+
+    if campaign is not None:
+        campaign.revalidate()
     from millefeuille.domain.native_credential_epochs import NativeCredentialEpochs
     from millefeuille.domain.pipeline_guards import check_pause, fence
     from millefeuille.domain.pipeline_resources import check
@@ -864,13 +929,41 @@ def execute_selected(
     )
     root, store = Path(config["output_dir"]), Path(config["taxonomy_store"])
     rows = snapshot["candidates"]
+    explicit = getattr(args, "scope_manifest", None) is not None
+    if explicit:
+        from millefeuille.domain.full_scope_selection import bindings_for_row
+        from millefeuille.domain.native_full_scope_campaign import (
+            save_snapshot,
+            validate_snapshot,
+        )
+
+        def ordinary_bindings(selected, *, tag, library_id):
+            n.require(tag is None)
+            matches = [r for r in rows if r["selected"] == selected]
+            n.require(len(matches) == 1)
+            return bindings_for_row(matches[0], library_id)
+
+        save_selection, validate_selection = save_snapshot, validate_snapshot
     for row in rows:
         binding = ordinary_bindings(row["selected"], tag=args.tag, library_id=library)
         n.require(binding["item_key"] == row["item_key"])
-        for key, value in row["identity"].items():
-            n.require(binding[key] == value)
-        for key in ("item_key", "attachment_key", "tag", "library_type", "max_items"):
-            n.require(binding[key] == row[key])
+        if explicit:
+            n.require(
+                binding["selection_mode"] == "explicit-scope"
+                and binding["source_kind"] == row["source_kind"]
+                and "tag" not in binding
+            )
+        else:
+            for key, value in row["identity"].items():
+                n.require(binding[key] == value)
+            for key in (
+                "item_key",
+                "attachment_key",
+                "tag",
+                "library_type",
+                "max_items",
+            ):
+                n.require(binding[key] == row[key])
     for path in (root, store):
         n.require(path.exists() or path.parent.exists())
     native_progress("startup", "started", stage="retained-scope")
@@ -880,13 +973,28 @@ def execute_selected(
     native_progress("startup", "completed", stage="retained-scope")
     if continuation is None:
         validate_selection(snapshot, **{**bounds, "retained_scope": current})
-        check_pause(Path(config["shared_stop"]))
+        if campaign is None or campaign.observation is None:
+            check_pause(Path(config["shared_stop"]))
+        else:
+            from millefeuille.domain.pipeline_guards import marker_identity
+
+            n.require(
+                marker_identity(root / "PAUSE") == campaign.observation.plan["pause"]
+            )
+            if Path(config["shared_stop"]) != root / "PAUSE":
+                check_pause(Path(config["shared_stop"]))
     else:
         from millefeuille.domain.ordinary_continue import current_scope
 
         current_scope(continuation, current)
     if continuation is None:
-        check(root, store, args.concurrency, 1)
+        check(
+            root,
+            store,
+            args.concurrency,
+            1,
+            ignore_pause=campaign is not None and campaign.observation is not None,
+        )
     else:
         # Only this reconciled old stop is exempt during read-only disk preflight.
         # begin() must still archive that exact marker; later checks stay normal.
@@ -926,6 +1034,12 @@ def execute_selected(
             "memory_project_comment": config.get("memory_project_comment"),
             "max_revision_rounds": config["max_revision_rounds"],
         }
+        if explicit:
+            intent.update(
+                selection_mode="explicit-scope",
+                scope_manifest=config["scope_manifest"],
+                prior_results=config["prior_results"],
+            )
         n.save_new(invocation / "intent.json", intent)
         intent_ref = state_ref(invocation / "intent.json")
     else:
@@ -935,7 +1049,13 @@ def execute_selected(
             continuation["intent_ref"],
         )
         n.require(role_refs == continuation["intent"]["role_inputs"])
-    passive = {} if continuation is None else continuation.get("passive_items", {})
+    passive = (
+        campaign.passive_items()
+        if campaign is not None
+        else {}
+        if continuation is None
+        else continuation.get("passive_items", {})
+    )
     pdf_plan, candidates = native_pdf_inputs(
         args,
         intent_ref,
@@ -951,7 +1071,11 @@ def execute_selected(
         {**config, "invocation_intent": intent_ref, "selection_ref": selection_ref},
         rows,
         passive,
-        {} if continuation is None else continuation.get("final_checkpoint", {}),
+        campaign.checkpoints()
+        if campaign is not None
+        else {}
+        if continuation is None
+        else continuation.get("final_checkpoint", {}),
         pdf_readmission_plan=pdf_plan,
         terminal_observation=None
         if continuation is None
@@ -963,8 +1087,14 @@ def execute_selected(
 
     historical_binding_preflight(
         rows,
-        {} if continuation is None else continuation.get("final_checkpoint", {}),
-        args.resume_producer_source
+        campaign.checkpoints()
+        if campaign is not None
+        else {}
+        if continuation is None
+        else continuation.get("final_checkpoint", {}),
+        campaign.original_args.resume_producer_source
+        if campaign is not None and campaign.observation is not None
+        else args.resume_producer_source
         if continuation is not None
         else Path(__file__).resolve().parents[2],
     )
@@ -976,12 +1106,15 @@ def execute_selected(
         "max_papers": len(rows),
     }
     if continuation is None:
-        fence(
-            store,
-            intent_ref["path"],
-            execution_policy["selected_keys"],
-            execution_policy,
-        )
+        if campaign is None:
+            fence(
+                store,
+                intent_ref["path"],
+                execution_policy["selected_keys"],
+                execution_policy,
+            )
+        else:
+            campaign.birth(invocation, intent_ref, rows, config)
     else:
         for original_fence in continuation["fences"].values():
             n.require(state_ref(original_fence["path"]) == original_fence)
@@ -1034,7 +1167,13 @@ def execute_selected(
         validate as settle_custody,
     )
 
-    downloads = continuation.get("downloads", {}) if continuation is not None else {}
+    downloads = (
+        campaign.downloads()
+        if campaign is not None
+        else continuation.get("downloads", {})
+        if continuation is not None
+        else {}
+    )
     guard_scope = current
     if downloads:
         owned_papers = [Path(value["paper"]) for value in downloads.values()]
@@ -1116,6 +1255,8 @@ def execute_selected(
         facts = projection(closure, rows=rows, current_invocation=invocation)
         retained_guard["stopped_terminal_closure"] = closure
         retained_guard["prospective_baseline"] = facts["original_baseline_full"]
+    if campaign is not None:
+        campaign.decorate_guard(retained_guard, None, None)
     n.save_new(invocation / "retained-guard.json", retained_guard)
     retained_guard_ref = state_ref(
         invocation / "retained-guard.json"
@@ -1148,6 +1289,12 @@ def execute_selected(
             / (library + "-" + row["item_key"] + ".json")
         )
         for row in rows
+        if campaign is None
+        or (
+            store
+            / "paper-lifecycle-ownership"
+            / (library + "-" + row["item_key"] + ".json")
+        ).exists()
     }
     refs = (selection_ref, intent_ref, *role_refs, *fence_refs.values())
     admission = partial(
@@ -1254,7 +1401,11 @@ def execute_selected(
         )
 
         checkpoints = (
-            {} if continuation is None else continuation.get("final_checkpoint", {})
+            campaign.checkpoints()
+            if campaign is not None
+            else {}
+            if continuation is None
+            else continuation.get("final_checkpoint", {})
         )
         active_rows = [row for row in rows if row["item_key"] not in active_passive]
         native_progress(

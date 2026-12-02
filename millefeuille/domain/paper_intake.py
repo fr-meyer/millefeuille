@@ -171,6 +171,92 @@ async def _get(url, secret, *, cap, pdf=False, response_metadata=None):
     raise ProcessError("Zotero response unavailable")
 
 
+def native_explicit_row(args):
+    """Resolve explicit selection only from a LIVE authenticated native claim."""
+    from millefeuille.domain.full_scope_selection import (
+        SNAPSHOT_SCHEMA,
+        bindings_for_row,
+        read_reference,
+    )
+    from millefeuille.domain.parallel_item_scope import (
+        current_capability,
+        require_current,
+    )
+
+    if current_capability() is None:
+        if getattr(args, "selection_mode", None) == "explicit-scope":
+            raise ProcessError("Explicit intake requires a live native item claim")
+        return None
+    facts = require_current(role="discovery")
+    snapshot = read_reference(dict(facts["selection"]))
+    if snapshot.get("schema") != SNAPSHOT_SCHEMA:
+        return None
+    matches = [r for r in snapshot["candidates"] if r["item_key"] == facts["item_key"]]
+    if len(matches) != 1:
+        raise ProcessError("Native explicit claim has no unique selected row")
+    row = matches[0]
+    bindings_for_row(row, snapshot["library_id"])
+    if (
+        getattr(args, "item_key", None) != row["item_key"]
+        or getattr(args, "tag", None) is not None
+    ):
+        raise ProcessError("Explicit claim does not match tag-free intake arguments")
+    return row
+
+
+async def _discover_explicit(args, row, library):
+    """Fresh supported GET discovery, complete children, no queue tag predicate."""
+    from millefeuille.domain.full_scope_selection import (
+        _native_reader,
+        bindings_for_row,
+        explicit_single_bindings,
+    )
+
+    expected = bindings_for_row(row, library)
+    if expected["source_kind"] != "single":
+        raise PaperIneligible("Typed multi-source rows require native multi intake")
+    for field in (
+        "item_key",
+        "attachment_key",
+        "expected_attachment_key",
+        "expected_item_version",
+        "expected_attachment_version",
+        "expected_pdf_size",
+        "expected_pdf_md5",
+    ):
+        if getattr(args, field, None) != expected[field]:
+            raise ProcessError("Explicit intake argument identity changed")
+    selected = await _native_reader(row["item_key"], library)
+    children = json.loads(selected["children_raw_utf8"])
+    selected["attachment"] = next(
+        (c for c in children if c["key"] == expected["attachment_key"]), None
+    )
+    if selected["attachment"] is None:
+        raise ProcessError("Explicit selected attachment disappeared")
+    if explicit_single_bindings(selected, library_id=library) != expected:
+        raise ProcessError("Explicit source changed after campaign selection")
+    _, selected["item_proof"] = _project(
+        _identity(
+            {"library_type": "user", "library_id": library, "key": row["item_key"]}
+        ),
+        selected["discovery_raw_utf8"].encode(),
+        selected["item"]["version"],
+    )
+    selected.update({"selection_mode": "explicit-scope", "source_kind": "single"})
+    return selected
+
+
+def compare_explicit_selected(left, right, *, library):
+    """Exact source comparison for new tag-free singleton stage receipts."""
+    from millefeuille.domain.full_scope_selection import explicit_single_bindings
+
+    if explicit_single_bindings(left, library_id=library) != explicit_single_bindings(
+        right, library_id=library
+    ):
+        raise ProcessError("Explicit selected source identity changed")
+    return True
+
+
 async def _discover(base, secret, tag, library_type, library_id, selected_key):
     query = urlencode(
         {
@@ -558,7 +644,10 @@ def extract_and_analyze(args):
         raise ProcessError("Live scientific processing requires --item-key")
     if args.max_items != 1:
         raise ProcessError("This bounded command requires --max-items 1")
-    if not args.tag or len(args.tag) > 128 or any(ord(c) < 32 for c in args.tag):
+    explicit_row = native_explicit_row(args)
+    if explicit_row is None and (
+        not args.tag or len(args.tag) > 128 or any(ord(c) < 32 for c in args.tag)
+    ):
         raise ProcessError("Provide one nonempty exact tag, at most 128 characters")
     if getattr(args, "defer_final", False) and (
         args.legacy_analysis_only or not args.item_key
@@ -675,7 +764,11 @@ def extract_and_analyze(args):
     prefix = "users" if args.library_type == "user" else "groups"
     base = f"https://api.zotero.org/{prefix}/{library}"
     selected = asyncio.run(
-        _discover(base, secret, args.tag, args.library_type, library, args.item_key)
+        _discover_explicit(args, explicit_row, library)
+        if explicit_row is not None
+        else _discover(
+            base, secret, args.tag, args.library_type, library, args.item_key
+        )
     )
     if selected is None:
         return {
@@ -771,9 +864,17 @@ def extract_and_analyze(args):
         run_id = continuation["run_id"]
         run = Path(continuation["run"])
         binding = continuation["binding"]
-        compare_selected(
-            selected, n.load(run / "00-selected.json"), tag=args.tag, library=library
-        )
+        if explicit_row is not None:
+            compare_explicit_selected(
+                selected, n.load(run / "00-selected.json"), library=library
+            )
+        else:
+            compare_selected(
+                selected,
+                n.load(run / "00-selected.json"),
+                tag=args.tag,
+                library=library,
+            )
         n.require(binding["library_id"] == library and binding["item_key"] == key)
         # Preserve existing reservation/run/selected/download-started. Raw GET
         # may repeat; this is not a new selection or provider-stage retry.
