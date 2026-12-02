@@ -112,11 +112,13 @@ run. The bounded, memory-only cache stores no admission decisions, namespace
 inventories or continuation grants; source enumeration, schema and retained-denial
 checks still run. Credential reads and freshness rules are unchanged.
 
-These repairs do **not** implement a general drained-worker credential-epoch
-transition. The five-hour pinned-generation deadline remains a real stop gate.
-Long-running one-command acceptance still requires the product-owned safe-cut
-controller and genuine result-bearing recovery qualification described in
-`native-auth.md` and `native-stopped-recovery.md`.
+The native coordinator now owns drained-worker credential-epoch transitions
+with saved native credential configuration, without extending any old projection
+or retrying paid/unknown effects. Original scope, membership, custody, resource
+checks and holds remain independent of credential freshness. See `native-auth.md`.
+Genuine installed one-command acceptance across a live epoch transition and
+result-bearing recovery qualification remain required; source checks alone do
+not establish that outcome.
 
 ## Qualification ceiling
 

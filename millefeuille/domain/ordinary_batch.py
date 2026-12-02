@@ -329,12 +329,11 @@ def native_pdf_inputs(
     return reference, set(candidates)
 
 
-def invocation_admission(
+def invocation_integrity(
     config,
     rows,
     roots,
     refs,
-    deadline,
     intent_ref,
     workers,
     retained=None,
@@ -344,18 +343,9 @@ def invocation_admission(
 ):
     """Validate real input custody and held/completed ownership, not a grant."""
     from millefeuille.cli.deferred_batch import checked, state_ref
-    from millefeuille.domain.pipeline_guards import Paused, check_pause
+    from millefeuille.domain.pipeline_guards import check_pause
     from millefeuille.domain.pipeline_resources import check
 
-    # Expiry and a shared stop are deny-only fast checks. Do not spend minutes
-    # revalidating a retained closure that cannot admit work in this epoch.
-    if time.time() >= deadline:
-        raise Paused(
-            "ordinary invocation's pinned generation has expired",
-            reason="CREDENTIAL_GENERATION_EXPIRED",
-        )
-    check_pause(Path(config["shared_stop"]))
-    check_pause(Path(config["output_dir"]) / "PAUSE")
     if retained is not None:
         from millefeuille.domain.ordinary_retained import validate
 
@@ -387,9 +377,62 @@ def invocation_admission(
         actual = n.load(fence)
         n.require(actual["output_dir"] == config["output_dir"])
         n.require(actual["authority_sha256"] == intent_ref["sha256"])
-    if time.time() >= deadline:
+
+
+def invocation_admission(
+    config,
+    rows,
+    roots,
+    refs,
+    deadline,
+    intent_ref,
+    workers,
+    retained=None,
+    custody=None,
+    current_key=None,
+    entered=None,
+):
+    from millefeuille.domain.native_credential_epochs import (
+        CredentialEpochBoundaryRequired,
+        NativeCredentialEpochs,
+    )
+    from millefeuille.domain.pipeline_guards import Paused, check_pause
+
+    def expiry():
+        return (
+            deadline.pinned_expiry()
+            if type(deadline) is NativeCredentialEpochs
+            else deadline
+        )
+
+    if time.time() >= expiry():
+        if type(deadline) is NativeCredentialEpochs:
+            deadline.request()
+            raise CredentialEpochBoundaryRequired()
         raise Paused(
-            "ordinary invocation expired during admission",
+            "ordinary credential epoch expired before admission",
+            reason="CREDENTIAL_GENERATION_EXPIRED",
+        )
+    check_pause(Path(config["shared_stop"]))
+    check_pause(Path(config["output_dir"]) / "PAUSE")
+    invocation_integrity(
+        config,
+        rows,
+        roots,
+        refs,
+        intent_ref,
+        workers,
+        retained,
+        custody,
+        current_key,
+        entered,
+    )
+    if time.time() >= expiry():
+        if type(deadline) is NativeCredentialEpochs:
+            deadline.request()
+            raise CredentialEpochBoundaryRequired()
+        raise Paused(
+            "ordinary credential epoch expired during admission",
             reason="CREDENTIAL_GENERATION_EXPIRED",
         )
 
@@ -793,10 +836,11 @@ def execute_selected(
         state_ref,
     )
     from millefeuille.cli.standalone import writeback_preflight
-    from millefeuille.credentials import credential_value, worker_credential_scopes
+    from millefeuille.credentials import credential_value
     from millefeuille.domain import batch_reporting
     from millefeuille.domain import native_sdk_bridge as bridge
     from millefeuille.domain.deferred_execution import callback_scope
+    from millefeuille.domain.native_credential_epochs import NativeCredentialEpochs
     from millefeuille.domain.pipeline_guards import check_pause, fence
     from millefeuille.domain.pipeline_resources import check
     from millefeuille.domain.tag_selection import (
@@ -808,11 +852,12 @@ def execute_selected(
 
     # A pinned native generation is the actual expiry source; never make up a grant.
     n.require(owner is not None)
+    epochs = NativeCredentialEpochs(args, owner, Path(args.output_dir))
     native_progress("startup", "started", stage="stage-credentials")
     credential_value("ZOTERO_READ_KEY", stage="discovery")
     n.require(bool(credential_value("MISTRAL_API_KEY", stage="ocr")))
     n.require(bool(credential_value("OPENAI_API_KEY", stage="decisions")))
-    deadline = owner.pinned_expiry()
+    deadline = epochs.pinned_expiry()
     native_progress("startup", "completed", stage="stage-credentials")
     config = runtime_config(
         args, library, intent=None if continuation is None else continuation["intent"]
@@ -1111,7 +1156,7 @@ def execute_selected(
         rows,
         roots,
         refs,
-        deadline,
+        epochs,
         intent_ref,
         args.concurrency,
         retained=retained_guard,
@@ -1133,6 +1178,19 @@ def execute_selected(
         "memory_project_comment": config.get("memory_project_comment"),
         "max_revision_rounds": config["max_revision_rounds"],
     }
+
+    integrity = partial(
+        invocation_integrity,
+        config,
+        rows,
+        roots,
+        refs,
+        intent_ref,
+        args.concurrency,
+        retained=retained_guard,
+        custody=custody,
+        entered=entered,
+    )
 
     def scope(row):
         key = row["item_key"]
@@ -1159,7 +1217,7 @@ def execute_selected(
 
         return callback_scope(
             check_admission,
-            expires_at=deadline,
+            expires_at=epochs.pinned_expiry(),
             paper=root / ("user-" + library + "-" + row["item_key"]),
             stages=row_stages,
             roots=roots,
@@ -1227,7 +1285,7 @@ def execute_selected(
             retained_guard_custody_ref, custody, entered, native_recipe
         )
         try:
-            with worker_credential_scopes(owner) as borrow:
+            with epochs.workers_scope(producer, integrity) as borrow:
                 driver = NativeStageDriver(
                     producer,
                     borrow=borrow,
@@ -1244,6 +1302,10 @@ def execute_selected(
                     continuation=final_record,
                     readmission_plan=pdf_plan,
                 )
+                epochs.driver = driver
+                staged = factory.callbacks()
+                staged["credential_boundary"] = epochs.boundary
+                staged["credential_cut_due"] = epochs.due
                 native_progress("startup", "completed", stage="coordinator")
                 items = coordinate(
                     config,
@@ -1259,7 +1321,7 @@ def execute_selected(
                     continuation_record=final_record,
                     passive_items=active_passive,
                     pdf_readmission_plan=pdf_plan,
-                    staged=factory.callbacks(),
+                    staged=staged,
                     review_workers=args.concurrency,
                 )
         finally:

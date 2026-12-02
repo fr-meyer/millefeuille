@@ -75,23 +75,34 @@ Readonly process/status/resume-plan does not acquire/refresh automatically.
 Explicit auth refresh is available when deliberately requested. A missing/stale
 readonly generation is reported, not silently repaired through a network call.
 
-One native projection keeps ONE pinned generation, its exact original expiry,
+Each native projection keeps ONE pinned generation, its exact original expiry,
 capability custody and monotonic/wall checks. Initial generation age300s and
-absolute created+18000s checks are unchanged. Cached stage values are never
-replaced by another generation. No timer, assistant refresh loop, renewal thread,
-refresh-on-provider-error, TTL extension or paid-work replay exists. Refresh from
-inside an active owner scope is denied. A long cold startup is no longer a
-five-minute *first-open* race: pinning occurs before it. A projection that actually
-exhausts its five-hour lifetime still stops under existing native deadline rules;
-a fresh generation does NOT extend the old projection's authority.
+absolute created+18000s checks are unchanged. An active borrowed projection never
+changes generation; expired projections cannot call providers.
 
-Native recovery/orchestration may obtain a new configured scope only after the
-old projection/tasks have ended at a genuine supported safe cut and its scope has
-closed. Every such new scope acquires/pins itself, so no external refresh script
-is required. Auth does not invent that safe cut, override UNKNOWNs, clear holds,
-resume paid stages or convert expiry into automatic retry. The independent native
-recovery implementation must preserve original85 membership, writer ownership,
-four-worker policy and existing provider-effect reconciliation.
+The ordinary native coordinator owns credential-epoch transitions. With a saved
+`--credential-config`, it stops refilling the existing bounded executor when an
+epoch has less than an hour remaining, drains workers and native effect claims,
+checks PAUSE, source, retained custody, unknown-effect and resource gates, closes
+the old borrowed projection, and calls the existing native metadata-REST GCP
+provisioner. It pins a fresh generation before borrowing again. Historical disk
+generations and original intent, selection, fences and holds remain unchanged.
+Append-only credential-epoch receipts bind fresh transport deadlines to the same
+recipe/guard/intent/selection and exact nonsecret generation-file custody. They
+do not grant independent execution authority or extend old capabilities.
+
+A credential-only admission refusal before entering a stage callback requests
+this drained cut and retains the exact unentered input for admission afterwards.
+Explicit PAUSE, integrity failures, callback/provider failures and unknown effects
+are never converted into this request. Failed acquisition stops fail-closed.
+There is no timer, refresh thread, helper launcher, model supervision,
+refresh-on-provider-error, TTL extension or paid-work replay. A legacy helper-only
+route without native configuration is not silently converted to another auth
+route and cannot renew. Readonly diagnostics never acquire credentials.
+
+This is in-product one-command orchestration, not an external refresher. Genuine
+installed full-cycle acceptance across a live epoch transition remains necessary;
+source and retained-metadata checks alone are not that acceptance.
 
 ## Packaging and scope
 

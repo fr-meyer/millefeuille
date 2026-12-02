@@ -722,6 +722,22 @@ def coordinate(
     items, scheduled_rows = terminal_schedule(rows, preserved, final_checkpoints)
 
     def not_admitted(key, stage, exc, reference=None):
+        from millefeuille.domain.native_credential_epochs import (
+            CredentialEpochBoundaryRequired,
+        )
+
+        if isinstance(exc, CredentialEpochBoundaryRequired):
+            # The admission callback itself requested a cut before entering
+            # the stage. Keep the original input; drain, renew, then admit it.
+            return {
+                "item_key": key,
+                "status": "credential-epoch-boundary-required",
+                "failed_stage": stage,
+                "resume_input": reference,
+                "stage_callback_entered": False,
+                "new_provider_or_writeback_effects": "NOT_STARTED",
+                "prior_effects": "not-reclassified",
+            }
         stopped.set()
         create_pause(root / "PAUSE")
         native_progress(
@@ -853,7 +869,7 @@ def coordinate(
         n.require(type(wave_size) is int and wave_size > 0)
         n.require(type(review_workers) is int and 0 < review_workers <= workers)
         n.require(
-            set(staged)
+            set(staged) - {"credential_boundary", "credential_cut_due"}
             == {
                 "seed",
                 "verify",
@@ -886,6 +902,8 @@ def coordinate(
             )
         )
         steps = staged["steps"]
+        credential_boundary = staged.get("credential_boundary", lambda: None)
+        credential_cut_due = staged.get("credential_cut_due", lambda: False)
         stage_names = {
             "science",
             "classify_provisional",
@@ -968,7 +986,10 @@ def coordinate(
                     # Reuse the existing real science actor (including native
                     # actor journals/scope/borrow) on THIS same bounded pool.
                     outcome = science(row)
-                    if outcome["status"] == "not-admitted":
+                    if outcome["status"] in {
+                        "not-admitted",
+                        "credential-epoch-boundary-required",
+                    }:
                         outcome["resume_input"] = reference
                         return outcome
                     if outcome["status"] in {
@@ -1016,6 +1037,7 @@ def coordinate(
             pending = {}
             states = {}
             for row in wave:
+                credential_boundary()
                 key = row["item_key"]
                 prior = stage_items.get(key)
                 checkpoint = (final_checkpoints or {}).get(key)
@@ -1029,10 +1051,12 @@ def coordinate(
                 states[key] = reference
                 inspect(row, reference, phase)
             while states or pending:
+                if not pending and not stopped.is_set():
+                    credential_boundary()
                 # No extra review pool. All active callbacks share C=workers.
                 # Selected-order refill is deterministic; provider completions
                 # may overlap and provisional taxonomy callbacks own merging.
-                if not stopped.is_set():
+                if not stopped.is_set() and not credential_cut_due():
                     active_review = sum(
                         stage_name in {"review", "correction"}
                         for _, stage_name in pending.values()
@@ -1041,6 +1065,8 @@ def coordinate(
                         key = row["item_key"]
                         if key not in states or len(pending) >= workers:
                             continue
+                        if credential_cut_due():
+                            break
                         reference = states[key]
                         stage_name = inspect(row, reference, phase)["next_stage"]
                         if stage_name is None:
@@ -1060,6 +1086,9 @@ def coordinate(
                         if stage_name in {"review", "correction"}:
                             active_review += 1
                 if not pending:
+                    if states and not stopped.is_set() and credential_cut_due():
+                        credential_boundary()
+                        continue
                     n.require(stopped.is_set() or not states)
                     break
                 done, _ = wait(pending, return_when=FIRST_COMPLETED)
@@ -1070,6 +1099,13 @@ def coordinate(
                     try:
                         reference = future.result()
                         stage_items[key] = reference
+                        if (
+                            reference.get("status")
+                            == "credential-epoch-boundary-required"
+                        ):
+                            n.require(reference["stage_callback_entered"] is False)
+                            states[key] = reference["resume_input"]
+                            continue
                         if reference.get("status") == "ineligible-before-provider":
                             # explicit finite local refusal, never seed/classify
                             continue
@@ -1129,8 +1165,11 @@ def coordinate(
                         exhausted = False
                         sequence_number = 0
                         while active or not exhausted:
+                            if not active and not stopped.is_set():
+                                credential_boundary()
                             while (
                                 not exhausted
+                                and not credential_cut_due()
                                 and not stopped.is_set()
                                 and len(active) < workers
                             ):
@@ -1195,6 +1234,12 @@ def coordinate(
             key = row["item_key"]
             if key in stage_items:
                 item = stage_items[key]
+                if item.get("status") == "credential-epoch-boundary-required":
+                    item = {
+                        **item,
+                        "status": "not-admitted",
+                        "reason": "CREDENTIAL_GENERATION_EXPIRED",
+                    }
                 if item.get("status") not in {
                     "held-do-not-replay",
                     "ineligible-before-provider",

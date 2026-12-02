@@ -849,6 +849,7 @@ class NativeProducer:
         "recipe",
         "actor",
         "closed",
+        "credential_epoch",
     )
 
     def __new__(cls, mint=None):
@@ -1040,6 +1041,7 @@ def open_producer(guard_reference, custody, entered, recipe_reference):
     producer.guard_custody = n.parse(n.canonical(guard_reference))
     producer.custody, producer.entered = custody, entered
     producer.recipe, producer.actor, producer.closed = recipe_reference, _actor(), False
+    producer.credential_epoch = None
     with _PRODUCER_LOCK:
         key = guard_reference["path"]
         n.require(key not in _PRODUCERS)
@@ -1167,7 +1169,18 @@ def _effect_record(reference):
     n.require(any(member["item_key"] == key for member in epoch["members"]))
     expiry = value["expires_at"]
     n.require(type(expiry) in (int, float) and math.isfinite(expiry))
-    if guard.get("continuation_record") is None:
+    if value.get("credential_epoch") is not None:
+        from millefeuille.domain.native_credential_epochs import verify_epoch
+
+        credential_epoch = verify_epoch(
+            value["credential_epoch"],
+            recipe=binding["recipe"],
+            guard=value["guard"],
+            intent=value["intent"],
+            selection=value["selection"],
+        )
+        n.require(expiry == credential_epoch["expires_at"])
+    elif guard.get("continuation_record") is None:
         n.require(expiry <= intent["expires_at"])
     else:
         handoff = n.load(Path(guard["events"]).parent / "handoff-intent.json")
@@ -1271,6 +1284,8 @@ def claim_stage(
             "source_pins": binding["execution_source_pins"],
             "expires_at": expires_at,
         }
+        if producer.credential_epoch is not None:
+            proof["credential_epoch"] = producer.credential_epoch
         lockpath = Path(binding["root"]) / "item-effect.lock"
         lock = None
         proof_ref = None
@@ -1668,6 +1683,8 @@ def claim_intake(producer, row, *, expires_at):
             "ownership": started_ref,
             "expires_at": expires_at,
         }
+        if producer.credential_epoch is not None:
+            proof["credential_epoch"] = producer.credential_epoch
         if admitted is not None:
             proof["pdf_readmission"] = admitted
         proof_path = root / (key + "-intake-effect-scope.json")
@@ -1806,9 +1823,23 @@ def _verify_intake_effect_scope(reference):
     n.require(
         type(expiry) in (float, int) and math.isfinite(expiry) and time.time() < expiry
     )
-    n.require(
-        expiry == n.load(root.parent / "handoff-intent.json")["credential_expires_at"]
-    )
+    if proof.get("credential_epoch") is not None:
+        from millefeuille.domain.native_credential_epochs import verify_epoch
+
+        credential_epoch = verify_epoch(
+            proof["credential_epoch"],
+            recipe=producer.recipe,
+            guard=producer.guard,
+            intent=started["intent"],
+            selection=started["selection"],
+        )
+        n.require(proof["credential_epoch"] == producer.credential_epoch)
+        n.require(expiry == credential_epoch["expires_at"])
+    else:
+        n.require(
+            expiry
+            == n.load(root.parent / "handoff-intent.json")["credential_expires_at"]
+        )
     for stop in (Path(config["output_dir"]) / "PAUSE", Path(config["shared_stop"])):
         check_pause(stop)
     # Authenticated native source-production transactions are tracked by the
@@ -1917,6 +1948,8 @@ def claim_epoch_task(producer, binding_reference, epoch_reference, task, *, expi
                 "source_pins": binding["execution_source_pins"],
                 "expires_at": expires_at,
             }
+            if producer.credential_epoch is not None:
+                value["credential_epoch"] = producer.credential_epoch
             with _metadata_transaction(
                 producer,
                 "epoch-task",
@@ -2021,6 +2054,17 @@ def _epoch_task_record(reference):
     n.require(value["fence"]["path"] == str(fence))
     n.require(checked(value["fence"])["authority_sha256"] == value["intent"]["sha256"])
     n.require(checked(value["recipe"])["original_intent"] == value["intent"])
+    if value.get("credential_epoch") is not None:
+        from millefeuille.domain.native_credential_epochs import verify_epoch
+
+        credential_epoch = verify_epoch(
+            value["credential_epoch"],
+            recipe=value["recipe"],
+            guard=value["guard"],
+            intent=value["intent"],
+            selection=value["selection"],
+        )
+        n.require(value["expires_at"] == credential_epoch["expires_at"])
     facts = {
         "schema": "millefeuille-native-item-effect-scope/v1",
         "producer_authenticated": True,
@@ -3161,6 +3205,7 @@ class NativeMetadataAuthority:
 
 
 def _metadata_caller(frame):
+    from millefeuille.domain.native_credential_epochs import NativeCredentialEpochs
     from millefeuille.domain.parallel_native_coordinator import NativeCoordinator
     from millefeuille.domain.parallel_native_stages import NativeStageDriver
 
@@ -3173,6 +3218,7 @@ def _metadata_caller(frame):
         NativeStageDriver.descriptor,
         NativeCoordinator._put,
         NativeCoordinator.journal,
+        NativeCredentialEpochs._commit,
     )
     return any(
         frame.f_code is getattr(fn, "__wrapped__", fn).__code__ for fn in functions
@@ -3235,6 +3281,31 @@ def _metadata_payload_path(producer, kind, key, subject, path, payload):
             )
             suffix = "-intake-seed.json"
         target = events / (key + suffix)
+    elif schema == "millefeuille-native-credential-epoch/v1":
+        from millefeuille.domain.native_credential_epochs import verify_generation
+
+        n.require(kind == "claim")
+        n.require(
+            payload["guard"] == producer.guard and payload["recipe"] == producer.recipe
+        )
+        if payload["sequence"] == 0:
+            n.require(payload["previous"] is None)
+        else:
+            previous_epoch = checked(payload["previous"])
+            n.require(previous_epoch["sequence"] + 1 == payload["sequence"])
+            n.require(previous_epoch["guard"] == producer.guard)
+        n.require(payload["actor"] == producer.actor)
+        n.require(
+            payload["source_pins"] == checked(producer.recipe)["execution_source_pins"]
+        )
+        n.require(payload["intent"] == value["config"]["invocation_intent"])
+        n.require(payload["selection"] == value["config"]["selection_ref"])
+        n.require(type(payload["sequence"]) is int and payload["sequence"] >= 0)
+        n.require(payload["expires_at"] == payload["generation"]["expires_at"])
+        verify_generation(payload["generation"])
+        target = events / (
+            "credential-epoch-" + str(payload["sequence"]).zfill(6) + ".json"
+        )
     elif schema == "millefeuille-native-coordinator-event/v1":
         n.require(kind == "claim" and payload["item_key"] == key)
         n.require(
