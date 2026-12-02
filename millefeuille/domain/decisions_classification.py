@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 
 from millefeuille.clients.decisions import ENDPOINT, MODEL, REQUEST_CAP, post_decision
 from millefeuille.domain.taxonomy import (
@@ -70,8 +71,38 @@ def safe_path(path):
 
 def read_bytes(path, cap=4_000_000):
     path = safe_path(path)
-    with path.open("rb") as stream:
-        raw = stream.read(cap + 1)
+    noatime = getattr(os, "O_NOATIME", 0)
+    require(type(noatime) is int and noatime > 0)
+    fields = (
+        "st_dev",
+        "st_ino",
+        "st_mode",
+        "st_uid",
+        "st_gid",
+        "st_nlink",
+        "st_size",
+        "st_atime_ns",
+        "st_mtime_ns",
+        "st_ctime_ns",
+    )
+
+    def identity(info):
+        return tuple(getattr(info, field) for field in fields)
+
+    before = path.stat(follow_symlinks=False)
+    fd = os.open(
+        path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | noatime
+    )
+    try:
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            opened = os.fstat(fd)
+            require(stat.S_ISREG(opened.st_mode))
+            require(identity(opened) == identity(before))
+            raw = stream.read(cap + 1)
+            current = safe_path(path).stat(follow_symlinks=False)
+            require(identity(before) == identity(os.fstat(fd)) == identity(current))
+    finally:
+        os.close(fd)
     require(len(raw) <= cap)
     return raw
 

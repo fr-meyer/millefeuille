@@ -14,6 +14,10 @@ async def post_decision(payload: bytes, api_key: str) -> tuple[int, bytes]:
 
     if not api_key or len(payload) > REQUEST_CAP:
         raise ValueError("Decisions preflight failed")
+    from millefeuille.domain.batch_execution import admit_path as batch_admit_path
+    from millefeuille.domain.deferred_execution import admit_path as deferred_admit_path
+    batch_admit_path()
+    deferred_admit_path(role="classification")
     async with asyncio.timeout(60):
         async with (
             httpx.AsyncClient(

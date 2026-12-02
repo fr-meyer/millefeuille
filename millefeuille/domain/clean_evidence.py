@@ -15,30 +15,99 @@ from millefeuille.domain.decisions_classification import (
 from millefeuille.domain.final_durability import publish, reserve
 
 
-def project(run_dir):
+def project(run_dir, *, revision=0):
     run = safe_path(run_dir)
-    if (run / "analysis/scientific.json").exists():
-        evidence = load(run / "analysis/scientific.json")
+    if not revision and (run / "native-science-import.json").exists():
+        from millefeuille.domain.native_science_import import evidence
+
+        return evidence(run)
+    if (run / "multi-intake.json").exists():
+        from millefeuille.domain.multi_pdf_science import project as multi_project
+
+        return multi_project(run, revision=revision)
+    from millefeuille.domain.native_readmission_paths import analysis_root, stage_path
+
+    analysis = analysis_root(run)
+    if revision:
+        from millefeuille.domain.scientific_revision import science_path
+
+        parent = project(run)
+        root = science_path(run, revision).parent
+        evidence = load(root / "scientific.json")
+        from millefeuille.domain.request_recovery import chosen_paths
+
+        request_path, response_path = chosen_paths(root / "correction-request.json")
+        request = load(request_path)
+        response = load(response_path)
+        from millefeuille.clients.direct_generation import validate_response
+
+        validate_response(request, response)
+        require("transport_evidence" in response and request["task"] == "summary")
+        require(request["input"]["revision"] == revision)
+        previous = request["input"]["parent_revision"]
+        require(type(previous) is int and previous == revision - 1)
+        parent_science = project(run, revision=previous)
+        require(request["input"]["scientific"] == parent_science)
+        require(
+            request["input"]["parent_scientific_sha256"]
+            == sha(read_bytes(science_path(run, previous)))
+        )
+        require(set(evidence) == set(parent_science))
+        require(
+            evidence["source_sha256"] == parent["source_sha256"]
+            and evidence["source_spans"] == parent["source_spans"]
+            and evidence["paper_id"] == parent["paper_id"]
+        )
+        require(evidence["summary"] == response["output"]["summary"])
+        require(
+            evidence["provenance"]
+            == {
+                "kind": "corrected-scientific-analysis",
+                "response_sha256": sha(canonical(response)),
+                "parent_sha256": request["input"]["parent_scientific_sha256"],
+                "revision": revision,
+            }
+        )
+        require(
+            isinstance(evidence["summary"], str)
+            and 1 <= len(evidence["summary"]) <= 50000
+        )
+        return evidence
+    if (analysis / "scientific.json").exists():
+        evidence = load(analysis / "scientific.json")
         require(
             set(evidence)
             == {"paper_id", "source_sha256", "summary", "source_spans", "provenance"}
         )
-        request = load(run / "analysis/summary-request.json")
-        response = load(run / "analysis/summary-response.json")
+        request = load(analysis / "summary-request.json")
+        response = load(analysis / "summary-response.json")
         from millefeuille.clients.direct_generation import validate_response
 
         validate_response(request, response)
+        from millefeuille.domain.ordinary_ocr_continue import proof_path
+        from millefeuille.domain.pipeline_receipts import admission_records
+
+        request_path = analysis / "summary-request.json"
+        if (
+            request_path.with_name(request_path.name + ".admission").exists()
+            or proof_path(request_path).exists()
+        ):
+            records = admission_records(request_path)
+            require(records and records[-1]["state"] == "DISPATCH_RESERVED")
         require(evidence["summary"] == response["output"]["summary"])
         require(request["input"]["source_spans"] == evidence["source_spans"])
         require(request["input"]["paper_id"] == evidence["paper_id"])
-        raw = read_bytes(run / "analysis/fulltext.txt", 512 * 1024)
+        raw = read_bytes(analysis / "fulltext.txt", 512 * 1024)
         require(evidence["source_sha256"] == "sha256:" + sha(raw))
-        ocr = load(run / "03-ocr-completed.json")["files"]["fulltext_path"]
+        from millefeuille.domain.completed_ocr import resolve
+
+        resolve(run)
+        ocr = load(stage_path(run, "03-ocr-completed.json"))["files"]["fulltext_path"]
         from pathlib import Path
 
         ref = Path(ocr["ref"])
         require(not ref.is_absolute() and ".." not in ref.parts)
-        source_raw = read_bytes(run / ref, 512 * 1024)
+        source_raw = read_bytes(stage_path(run, str(ref)), 512 * 1024)
         require(source_raw == raw and sha(source_raw) == ocr["sha256"])
         require(request["input"]["source_sha256"] == evidence["source_sha256"])
         lines = raw.decode("utf-8").splitlines()
@@ -100,6 +169,9 @@ def project(run_dir):
 def analyze(
     fulltext_path, output_dir, *, title, paper_id, executor_argv=None, **unused
 ):
+    from millefeuille.domain.postrun_reuse import forbid_new_provider
+
+    forbid_new_provider()
     from millefeuille.clients.direct_generation import MODEL, SCHEMA, digest, generate
     from millefeuille.domain.clean_final import generation_preflight
 
@@ -120,7 +192,15 @@ def analyze(
         for i in range(0, len(lines), 40)
     ]
     root = safe_path(output_dir)
-    reserve(root)
+    from millefeuille.domain.ordinary_ocr_continue import allow_existing_analysis
+
+    if root.exists() and not allow_existing_analysis(root):
+        require(
+            (root / "summary-request.json").exists()
+            and (root / "summary-response.json").exists()
+        )
+    elif not root.exists():
+        reserve(root)
     packet = {
         "paper_id": paper_id,
         "title": title,
@@ -144,9 +224,43 @@ def analyze(
     }
     request["request_id"] = digest(canonical(request))
     publish(root / "fulltext.txt", raw)
-    publish(root / "summary-request.json", canonical(request))
-    response = generate(request, executor_argv=executor_argv)
+    from millefeuille.domain.pipeline_receipts import dispatch_reserved, reserve_request
+    from millefeuille.domain.pipeline_resources import before_native_work
+
+    if (root / "summary-response.json").exists():
+        require(load(root / "summary-request.json") == request)
+        response = load(root / "summary-response.json")
+        from millefeuille.clients.direct_generation import validate_response
+
+        validate_response(request, response)
+    else:
+        reserve_request(
+            root / "summary-request.json", request, lambda: before_native_work(root)
+        )
+        try:
+            dispatch_reserved(
+                root / "summary-request.json", lambda: before_native_work(root)
+            )
+            response = generate(request, executor_argv=executor_argv)
+        except Exception as error:
+            from millefeuille.clients.direct_generation import DirectGenerationError
+
+            if isinstance(error, DirectGenerationError) and isinstance(
+                error.diagnostic, dict
+            ):
+                from millefeuille.domain.pipeline_receipts import (
+                    record_generation_failure,
+                )
+
+                record_generation_failure(
+                    root / "summary-request.json", error, "summary"
+                )
+            raise
     publish(root / "summary-response.json", canonical(response))
+    from millefeuille.domain.pipeline_receipts import admission_records
+
+    records = admission_records(root / "summary-request.json")
+    require(records and records[-1]["state"] == "DISPATCH_RESERVED")
     output = response["output"]
     require(
         set(output) == {"summary"}

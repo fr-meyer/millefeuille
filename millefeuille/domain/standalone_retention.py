@@ -15,7 +15,9 @@ import re
 import stat
 import tempfile
 
+from millefeuille.domain.pdf_chunks import ORIGINAL_MAX_BYTES
 from millefeuille.domain.standalone_writeback import (
+    canonical,
     digest,
     load,
     read_bytes,
@@ -25,7 +27,7 @@ from millefeuille.domain.standalone_writeback import (
     sha,
 )
 
-PDF_CAP = 50_000_000
+PDF_CAP = ORIGINAL_MAX_BYTES
 SCHEMA = "millefeuille-standalone-retention/v1"
 
 
@@ -84,7 +86,7 @@ def _local(run_dir):
     require(source["ref"] == "source.pdf")
     require(re.fullmatch(r"[a-f0-9]{64}", source["sha256"]))
     require(source["sha256"] == done["source_sha256"])
-    require(type(source["byte_size"]) is int and 0 < source["byte_size"] <= PDF_CAP)
+    require(type(source["byte_size"]) is int and source["byte_size"] > 0)
     selected = load(run / "00-selected.json")
     _identity(selected["item"], manifest["item_key"], manifest)
     attachment = selected["attachment"]
@@ -95,6 +97,10 @@ def _local(run_dir):
     require(attachment["data"]["contentType"] == "application/pdf")
     require(attachment["data"]["linkMode"] in {"imported_file", "imported_url"})
     require(re.fullmatch(r"[a-f0-9]{32}", attachment["data"]["md5"]))
+    if (run / "analysis/scientific.json").exists():
+        from millefeuille.domain.clean_retention import clean_binding
+
+        return run, manifest, clean_binding(run, manifest, done, selected)
     pins = {}
     for name in (
         "00-selected.json",
@@ -156,7 +162,7 @@ def _local(run_dir):
         == "sha256:" + digest(load(run / "analysis/classification.json"))
     )
     require(ocr["source_sha256"] == source["sha256"])
-    require(ocr["original_pdf_path"] == str(run / "ocr/direct-mistral/original.pdf"))
+    require(ocr["original_pdf_path"] == str(_pdf_paths(run)[1]))
     require(ocr["input_bytes"] == source["byte_size"] and ocr["cleanup"] == "deleted")
     require(load(run / "ocr/direct-mistral/cleanup.json")["status"] == "deleted")
     binding = {
@@ -175,16 +181,58 @@ def _local(run_dir):
 
 
 def _pdf_paths(run):
-    return (run.parent.parent / "source.pdf", run / "ocr/direct-mistral/original.pdf")
+    run = safe_path(run)
+    if (run / "known-partial-source.json").exists():
+        from millefeuille.domain.known_partial_source import physical_sources
+
+        return tuple(safe_path(d["path"]) for d in physical_sources(run))
+    if (run / "multi-intake.json").exists():
+        from millefeuille.domain.multi_pdf_intake import load_scope, physical_sources
+
+        return tuple(safe_path(d["path"]) for d in physical_sources(load_scope(run)))
+    from millefeuille.domain.native_readmission_paths import stage_root
+
+    work = stage_root(run)
+    return (run.parent.parent / "source.pdf", work / "ocr/direct-mistral/original.pdf")
+
+
+def source_identity(binding, path):
+    """Exact source identity for one physical copy of an authenticated binding."""
+    if binding.get("source_kind") in {"multi", "known-partial-source"}:
+        descriptors = {d["path"]: d for d in binding["source_descriptors"]}
+        require(str(path) in descriptors)
+        source = descriptors[str(path)]
+        # A derived OCR PDF has its own SHA256/size, not the attachment's MD5.
+        # original_md5 remains Zotero provenance, never a false content hash
+        # for losslessly transformed bytes. Original/cloud MD5 is still checked.
+        derived = (
+            binding.get("source_kind") == "known-partial-source"
+            and source["role"] == "derived-ocr-input"
+        )
+        return {
+            "sha256": source["sha256"],
+            "byte_size": source["byte_size"],
+            "md5": None if derived else source["original_md5"],
+        }
+    return {
+        "sha256": binding["source"]["sha256"],
+        "byte_size": binding["source"]["byte_size"],
+        "md5": binding["attachment_md5"],
+    }
 
 
 def _pdf(path, binding):
+    if binding.get("source_kind") in {"multi", "known-partial-source"}:
+        source = source_identity(binding, path)
+        return _pdf(path, {"source": source, "attachment_md5": source["md5"]})
     before = path.stat(follow_symlinks=False)
     raw = read_bytes(path, PDF_CAP)
     require(raw.startswith(b"%PDF-") and len(raw) == binding["source"]["byte_size"])
     require(sha(raw) == binding["source"]["sha256"])
     require(
-        hashlib.md5(raw, usedforsecurity=False).hexdigest() == binding["attachment_md5"]
+        binding["attachment_md5"] is None
+        or hashlib.md5(raw, usedforsecurity=False).hexdigest()
+        == binding["attachment_md5"]
     )
     info = path.stat(follow_symlinks=False)
     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
@@ -208,9 +256,14 @@ def _pdf(path, binding):
 
 
 async def _cloud(manifest, binding):
-    from millefeuille.cli.standalone import _get, _json
+    if binding.get("source_kind") == "multi":
+        from millefeuille.domain.multi_pdf_science import cloud_readback
 
-    secret = os.environ.get("ZOTERO_READ_KEY", "")
+        return await cloud_readback(manifest, binding)
+    from millefeuille.cli.standalone import _get, _json
+    from millefeuille.credentials import credential_value
+
+    secret = credential_value("ZOTERO_READ_KEY", stage="discovery")
     require(re.fullmatch(r"[A-Za-z0-9]{1,128}", secret))
     require(os.environ.get("ZOTERO_LIBRARY_ID") == manifest["library_id"])
     prefix = "users" if manifest["library_type"] == "user" else "groups"
@@ -262,6 +315,10 @@ async def _cloud(manifest, binding):
 
 
 def _receipt(receipt, binding):
+    if binding.get("source_kind") == "multi":
+        from millefeuille.domain.multi_pdf_science import verify_cloud_receipt
+
+        return verify_cloud_receipt(receipt, binding)
     require(receipt["method"] == "fresh-zotero-metadata-and-bounded-download/v1")
     require(receipt["binding_sha256"] == digest(binding))
     require(receipt["pdf_sha256"] == binding["source"]["sha256"])
@@ -274,6 +331,15 @@ def _receipt(receipt, binding):
 
 def validate_completed_retention(run_dir):
     """Local historical receipt validation, not a claim of current cloud existence."""
+    run = safe_path(run_dir)
+    if (run / "multi-intake.json").exists() or (
+        run / "known-partial-source.json"
+    ).exists():
+        from millefeuille.domain.parallel_native_stages import (
+            validate_epoch_completed_retention,
+        )
+
+        return validate_epoch_completed_retention(run)
     run, _, binding = _local(run_dir)
     intent = load(run / "07-retention-intent.json")
     done = load(run / "08-retention-completed.json")
@@ -285,6 +351,10 @@ def validate_completed_retention(run_dir):
     )
     _receipt(intent["cloud_readback"], binding)
     _receipt(done["cloud_readback"], binding)
+    from millefeuille.domain.retained_provenance import historical_receipt
+
+    historical_receipt(intent["cloud_readback"], binding)
+    historical_receipt(done["cloud_readback"], binding)
     require(set(intent["files"]) == {str(p) for p in _pdf_paths(run)})
     for path in _pdf_paths(run):
         safe_path(path)
@@ -292,7 +362,15 @@ def validate_completed_retention(run_dir):
     return binding
 
 
-def retain(run_dir, *, live=False, reconcile=False, verify_cloud=False):
+def retain(
+    run_dir,
+    *,
+    live=False,
+    reconcile=False,
+    verify_cloud=False,
+    successor_witness_sha256=None,
+    successor_witness=None,
+):
     run, manifest, binding = _local(run_dir)
     intent_path = run / "07-retention-intent.json"
     done_path = run / "08-retention-completed.json"
@@ -340,16 +418,53 @@ def retain(run_dir, *, live=False, reconcile=False, verify_cloud=False):
     del pdf
     # Revalidate all retained evidence after network I/O, before intent or unlink.
     require(_local(run)[2] == binding)
+    if successor_witness is not None:
+        require(existing is None)
+        from millefeuille.domain.clean_retention import validate_preunlink
+
+        validate_preunlink(run, successor_witness)
+        committed_sha = digest(successor_witness)
+        require(successor_witness_sha256 in (None, committed_sha))
+        successor_witness_sha256 = committed_sha
     if not existing:
-        save_new(
-            intent_path,
-            {
-                "schema": SCHEMA,
-                "binding": binding,
-                "files": files,
-                "cloud_readback": receipt,
-            },
+        require(
+            successor_witness_sha256 is None
+            or (
+                type(successor_witness_sha256) is str
+                and re.fullmatch(r"[a-f0-9]{64}", successor_witness_sha256)
+            )
         )
+        intent = {
+            **(
+                {"successor_witness_sha256": successor_witness_sha256}
+                if successor_witness_sha256 is not None
+                else {}
+            ),
+            **(
+                {"successor_witness": successor_witness}
+                if successor_witness is not None
+                else {}
+            ),
+            "schema": SCHEMA,
+            "binding": binding,
+            "files": files,
+            "cloud_readback": receipt,
+        }
+    intent_raw = read_bytes(intent_path) if existing else canonical(intent)
+    completed = {
+        "schema": SCHEMA,
+        "status": "no-local-pdf",
+        "intent_sha256": sha(intent_raw),
+        "binding_sha256": digest(binding),
+        "cloud_readback": receipt,
+    }
+    canonical(completed)
+    if successor_witness is not None:
+        from millefeuille.domain.clean_retention import admit_tail_capacity
+
+        admit_tail_capacity(run, successor_witness, intent, completed)
+    if not existing:
+        save_new(intent_path, intent)
     # Validate the entire deletion set before the first destructive operation.
     for path in _pdf_paths(run):
         if str(path) in files:
@@ -366,16 +481,7 @@ def retain(run_dir, *, live=False, reconcile=False, verify_cloud=False):
                 os.fsync(fd)
             finally:
                 os.close(fd)
-    save_new(
-        done_path,
-        {
-            "schema": SCHEMA,
-            "status": "no-local-pdf",
-            "intent_sha256": sha(read_bytes(intent_path)),
-            "binding_sha256": digest(binding),
-            "cloud_readback": receipt,
-        },
-    )
+    save_new(done_path, completed)
     validate_completed_retention(run)
     return {"status": "no-local-pdf", "source_sha256": binding["source"]["sha256"]}
 

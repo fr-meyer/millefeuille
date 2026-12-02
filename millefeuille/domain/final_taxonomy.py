@@ -172,10 +172,11 @@ def install(registry, successor, store, journal, transition):
         pointer = load(root / "current.json")
         if pointer == before:
             save_new(adoption, canonical(transition))
-            target = root / (".pointer-" + transition["binding_sha256"])
-            save_new(target, canonical(after))
-            os.replace(target, root / "current.json")
-            sync(root)
+            if before != after:
+                target = root / (".pointer-" + transition["binding_sha256"])
+                save_new(target, canonical(after))
+                os.replace(target, root / "current.json")
+                sync(root)
         else:
             require(pointer == after and load(adoption) == transition)
         save_new(receipt, canonical(transition))
