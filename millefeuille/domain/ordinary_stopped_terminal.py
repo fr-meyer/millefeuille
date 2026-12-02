@@ -1512,6 +1512,14 @@ def materialized_binding_plan(record, recipe, guard, source):
     nested_case = (
         facts["schema"] == "millefeuille-native-nested-first-binding-closure/v1"
     )
+    terminal_result_case = nested_case and "terminal_result_history" in facts
+    if terminal_result_case:
+        from millefeuille.domain.ordinary_terminal_result_resume import KIND
+
+        require(
+            original["metadata_only_recovery"]["kind"] == KIND,
+            "typed-native-terminal-result-diagnosis",
+        )
     if nested_case:
         from millefeuille.domain.ordinary_nested_binding_resume import (
             MODE as NESTED_MODE,
@@ -1620,23 +1628,32 @@ def materialized_binding_plan(record, recipe, guard, source):
     )
     rows = j.checked(record["selection"])["candidates"]
     ordered = [row["item_key"] for row in rows]
-    require(
-        facts["ordered85"] == ordered
-        and len(ordered) == len(set(ordered)) == 85
-        and facts["eligible_keys"] == [key for key in ordered if key not in UNKNOWN]
-        and set(facts["passive_keys"]) == UNKNOWN
-        and len(facts["eligible_keys"]) == 77
-        and set(facts["completed_final_keys"]) == FINALS
-        and facts["sealed_science_keys"] == [SCIENCE]
-        and len(facts["untouched_keys"]) == 70
-        and set(facts["untouched_keys"]) | FINALS | {SCIENCE}
-        == set(facts["eligible_keys"])
-        and set(facts["historical_admissions"]) == REQUIRED <= UNKNOWN
-        and recipe["admitted_keys"] == facts["eligible_keys"]
-        and recipe["pdf_readmission_plan"] == facts["pdf_plan"]
-        and recipe["readmission_candidate_keys"] == [],
-        "native-original85-and77-no-pdf-readmission",
-    )
+    if terminal_result_case:
+        # The cold validator above rederives this distinct result-bearing cut.
+        # Its UNKNOWN holds are excluded, never relaxed into legacy admission.
+        from millefeuille.domain.ordinary_terminal_result_resume import (
+            validate_materialized_membership,
+        )
+
+        validate_materialized_membership(facts, recipe, ordered)
+    else:
+        require(
+            facts["ordered85"] == ordered
+            and len(ordered) == len(set(ordered)) == 85
+            and facts["eligible_keys"] == [key for key in ordered if key not in UNKNOWN]
+            and set(facts["passive_keys"]) == UNKNOWN
+            and len(facts["eligible_keys"]) == 77
+            and set(facts["completed_final_keys"]) == FINALS
+            and facts["sealed_science_keys"] == [SCIENCE]
+            and len(facts["untouched_keys"]) == 70
+            and set(facts["untouched_keys"]) | FINALS | {SCIENCE}
+            == set(facts["eligible_keys"])
+            and set(facts["historical_admissions"]) == REQUIRED <= UNKNOWN
+            and recipe["admitted_keys"] == facts["eligible_keys"]
+            and recipe["pdf_readmission_plan"] == facts["pdf_plan"]
+            and recipe["readmission_candidate_keys"] == [],
+            "native-original85-and77-no-pdf-readmission",
+        )
     require(
         record["final_checkpoint"] == original["checkpoints"]
         and record["passive_items"] == original["passive_items"]

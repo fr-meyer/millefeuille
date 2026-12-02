@@ -16,7 +16,7 @@ The exclusive native root lock excludes the preceding native invocation. No old 
 
 The actual 85-item cut derives six original completed checkpoints, ten UNKNOWN passive items and 69 positively untouched first admissions. Six prior publications are preserved for final-only handling and fresh independent readback, never OCR/summary replay or assumed current-epoch PASS. All ten UNKNOWN rows stay excluded from scheduling, including the pre-intake row without a paper namespace. The previously completed OCR and OAuth science summary of the held science row remain pinned and frozen, not discarded or replayed. This branch does not settle or retry those effects.
 
-The materialized denial-only closure supports a cold projection that rederives its historic literal graph from pinned original controls without taking a fresh census of an active successor's output. The same recipe, intent, selection and original denial lineage remain bound.
+The materialized denial-only closure supports a cold projection that rederives its historic literal graph from pinned original controls without taking a fresh census of an active successor's output. The materialized reader requires the exact typed result diagnosis and runs this cold validator before its result-specific membership helper. That helper rederives eligibility from the original per-item results and binds the exact recipe; it does not reuse or weaken the legacy77/8/1/70 predicate, which remains unchanged for earlier cuts. The same recipe, intent, selection and original denial lineage remain bound.
 
 ## Limits and acceptance
 
