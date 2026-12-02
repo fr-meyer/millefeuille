@@ -582,6 +582,19 @@ def observe(args, library, roots, *, root_owner_fd):
     )
     d = _launch_inputs(args, record, source)
     stop = _lineage(d, record, recipe, source, root, previous)
+    native = stop["native"]
+    epochs = t.closed_epoch_inventory(
+        files,
+        recipe=recipe_ref,
+        guard=guard_ref,
+        intent=record["intent"],
+        selection=record["selection"],
+        producer_actor={
+            "pid": native["pid"],
+            "start_ticks": str(native["startTicks"]),
+            "boot_id": native["bootId"],
+        },
+    )
     checkpoint = p._json(d["checkpoint_ref"])
     require(
         checkpoint["kind"] == "bind"
@@ -758,6 +771,8 @@ def observe(args, library, roots, *, root_owner_fd):
             "original-PAUSE",
         )
     }
+    require(not set(epochs["roles"]) & controls, "distinct-sealed-epoch-controls")
+    controls.update(epochs["roles"])
     old_files = {}
     for item in prior["adopted"].values():
         old_files.update(item["files"])
@@ -824,6 +839,7 @@ def observe(args, library, roots, *, root_owner_fd):
         "historical_source": source,
         "legacy_inputs": d,
         "supported_stop": stop,
+        **({"credential_epochs": epochs} if epochs["tip"] is not None else {}),
         "old_authority_restored": False,
         "execution_authority": False,
         "automatic_retry": False,
@@ -835,6 +851,7 @@ def observe(args, library, roots, *, root_owner_fd):
         ):
             facts["closed_metadata_fullrefs"][path] = full
             facts["metadata_roles"][path] = "nested-first-binding:closed-control"
+    facts["metadata_roles"].update(epochs["roles"])
     facts["closed_metadata_fullrefs"][str(binding_path)] = full_binding
     facts["metadata_roles"][str(binding_path)] = (
         "nested-first-binding:completed-preserved"
@@ -1021,6 +1038,27 @@ def validate_closure(
             previous,
         ),
         "authentic-supported-stop",
+    )
+    native = h["supported_stop"]["native"]
+    epochs = t.closed_epoch_inventory(
+        value["closed_metadata_fullrefs"],
+        recipe=_ref(value["recipe"]["path"]),
+        guard=_ref(value["guard"]["path"]),
+        intent=value["intent"],
+        selection=value["selection"],
+        producer_actor={
+            "pid": native["pid"],
+            "start_ticks": str(native["startTicks"]),
+            "boot_id": native["bootId"],
+        },
+    )
+    require(
+        h.get("credential_epochs") == (epochs if epochs["tip"] is not None else None)
+        and all(
+            value["metadata_roles"][path] == role
+            for path, role in epochs["roles"].items()
+        ),
+        "cold-sealed-epoch-chain-roles-no-authority",
     )
     with historical_sources(value["reader_descriptors"]):
         binding = t._read(h["first_binding"])

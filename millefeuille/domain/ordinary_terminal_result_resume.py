@@ -115,7 +115,17 @@ def _partitions(record, result):
     return groups, by_key
 
 
-def inspect_cut(previous, record, recipe, guard, source, *, _snapshot=None):
+def inspect_cut(
+    previous,
+    record,
+    recipe,
+    guard,
+    source,
+    *,
+    _snapshot=None,
+    _producer_inputs=None,
+    _producer_args=None,
+):
     """Read-only literal graph/custody inspection. Not execution authority.
 
     Useful independently for genuine artifact diagnosis. observe additionally
@@ -330,6 +340,45 @@ def inspect_cut(previous, record, recipe, guard, source, *, _snapshot=None):
         for path in (start_path, end_path, held_path):
             roles[str(path)] = "held:closed-coordinator-event"
 
+    # The complete independently closed census is supplied to the chain reader.
+    # Actor evidence is separately qualified; neither epoch nor seal is its donor.
+    from millefeuille.domain.retained_native_metadata import qualify_source
+
+    qualify_source(source["source_root"], source["source_pins"])
+    actor = None
+    epoch_inputs = None
+    events = Path(guard["events"])
+    if any(
+        Path(path).parent == events and Path(path).name.startswith("credential-epoch-")
+        for path in files
+    ):
+        from millefeuille.domain import ordinary_nested_binding_resume as nested
+
+        epoch_inputs = _producer_inputs
+        if epoch_inputs is None and _producer_args is not None:
+            epoch_inputs = nested._launch_inputs(_producer_args, record, source)
+        require(epoch_inputs is not None, "independent-epoch-producer-lineage-required")
+        stop = nested._lineage(epoch_inputs, record, recipe, source, root, previous)
+        native = stop["native"]
+        actor = {
+            "pid": native["pid"],
+            "start_ticks": str(native["startTicks"]),
+            "boot_id": native["bootId"],
+        }
+    credential_epochs = t.closed_epoch_inventory(
+        files,
+        recipe=recipe_ref,
+        guard=guard_ref,
+        intent=record["intent"],
+        selection=record["selection"],
+        producer_actor=actor,
+    )
+    require(
+        not set(credential_epochs["roles"]) & set(roles),
+        "distinct-credential-epoch-roles",
+    )
+    roles.update(credential_epochs["roles"])
+
     old_facts = _read(prior["terminal_recovery"]["closure"])
     original_files = dict(old_facts["closed_metadata_fullrefs"])
     for adoption in prior["adopted"].values():
@@ -394,6 +443,14 @@ def inspect_cut(previous, record, recipe, guard, source, *, _snapshot=None):
             "execution_authority": False,
             "automatic_retry": False,
             "unrecorded_birth_custody_claimed": False,
+            **(
+                {
+                    "credential_epochs": credential_epochs,
+                    "epoch_producer_inputs": epoch_inputs,
+                }
+                if credential_epochs["tip"] is not None
+                else {}
+            ),
         },
         files,
         directories,
@@ -468,7 +525,7 @@ def observe(args, library, roots, *, root_owner_fd):
             record["intent"],
         )
         history, files, directories = inspect_cut(
-            previous, record, recipe, guard, source
+            previous, record, recipe, guard, source, _producer_args=args
         )
         baseline = inherited_established_baseline(guard)
     old_facts = _read(prior["terminal_recovery"]["closure"])
@@ -692,6 +749,7 @@ def validate_closure(
         guard,
         source,
         _snapshot=(snapshot_files, snapshot_directories),
+        _producer_inputs=history.get("epoch_producer_inputs"),
     )
     require(
         rederived == history,

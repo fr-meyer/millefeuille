@@ -690,3 +690,103 @@ def verify_held_boundary_adoption(reference, observation, **successor):
         "linked-successor-adoption-readback",
     )
     return copy.deepcopy(payload)
+
+
+def verified_prior_outcome_adapter(observation, adoption_reference=None, **successor):
+    """Code-owned full_scope_reuse callback, only after opaque/readback proof.
+
+    Without adoption_reference, original receipts are independently rederived
+    and read back for read-only NEW campaign planning. With a reference, the NEW
+    adoption is read back too. Both forms require the real opaque observation;
+    neither is a worker capability. Caller owns root locking and actual adoption.
+    No orchestration/write occurs here. Pass as verifier=... for all nine kinds;
+    boundary_adapter=... alone cannot qualify the classification-only science.
+    """
+    from millefeuille.domain.full_scope_reuse import VerifiedPriorOutcome
+
+    terminal.revalidate(observation)  # Reject serialized plan/receipt authority.
+    frozen_reference = copy.deepcopy(adoption_reference)
+    frozen_successor = copy.deepcopy(successor)
+    if frozen_reference is None:
+        require(not successor, "readonly-adapter-has-no-successor-effect-context")
+        original = inspect_held_boundaries(observation.plan)
+        _read(original["result"])
+        _read(observation.facts["terminal_result_history"]["prior_terminal_closure"])
+        entries = original["assessments"]
+        library = _read(original["intent"])["library_id"]
+
+        def readback():
+            terminal.revalidate(observation)
+            fresh = inspect_held_boundaries(observation.plan)
+            require(fresh == original, "readonly-opaque-original-receipt-readback")
+            return fresh["assessments"]
+    else:
+        payload = verify_held_boundary_adoption(
+            frozen_reference, observation, **frozen_successor
+        )
+        entries = payload["imported"]
+        library = _read(payload["successor_intent"])["library_id"]
+
+        def readback():
+            return verify_held_boundary_adoption(
+                frozen_reference, observation, **frozen_successor
+            )["imported"]
+
+    eligible = {
+        entry["item_key"]: entry
+        for entry in entries
+        if entry["kind"] in {FIRST_OCR, DOWNLOAD, INITIAL, FINAL_ONLY}
+    }
+
+    def adapter(item, observed, matching_refs):
+        # These three values come from the scope inspector, not native authority.
+        # Only key/source equality selects a proof for independent readback.
+        key = item.get("item_key")
+        if key not in eligible:
+            return None  # Includes the unchanged exhausted-review owner limit.
+        entry = eligible[key]
+        expected = (
+            (
+                entry["selected_source"]["attachment_key"],
+                entry["selected_source"]["expected_pdf_md5"],
+            ),
+        )
+        members = tuple(
+            sorted(
+                (member["attachment_key"], member["expected_pdf_md5"])
+                for member in item.get("attachments", [])
+            )
+        )
+        if members != expected:
+            return None  # Never turn an old singleton into a multi-source proof.
+        fresh = readback()
+        actual = next(value for value in fresh if value["item_key"] == key)
+        require(actual == entry, "adapter-current-opaque-adoption-readback")
+        refs = [entry["historical_hold"], *entry["evidence"]]
+        if frozen_reference is not None:
+            refs.insert(0, frozen_reference)
+        # Verify every payload-bearing ref again. Full custody and science are
+        # independently rederived by the readback above, not by matching_refs.
+        for reference in refs:
+            require(
+                ref(reference["path"])["sha256"] == reference["sha256"],
+                "adapter-evidence-current-bytes",
+            )
+            if "custody" in reference:
+                pin(reference)
+            if Path(reference["path"]).suffix == ".json":
+                _read(reference)
+        evidence = tuple(
+            {name: reference[name] for name in ("path", "sha256")} for reference in refs
+        )
+        return VerifiedPriorOutcome(
+            kind="qualified-science"
+            if entry["kind"] == FINAL_ONLY
+            else "verified-initial-admission",
+            library_id=library,
+            item_key=key,
+            member_md5s=members,
+            evidence=evidence,
+        )
+
+    return adapter

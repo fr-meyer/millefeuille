@@ -142,6 +142,30 @@ def _scan(root):
     return inventory(root)
 
 
+def closed_epoch_inventory(
+    files, *, recipe, guard, intent, selection, producer_actor=None
+):
+    """Authenticate sealed metadata against caller-closed full10 custody.
+
+    producer_actor must come from independent native ownership/launch proof,
+    never an epoch or its commit seal. No observation grants execution here.
+    """
+    from millefeuille.domain.native_credential_epochs import verify_epoch_inventory
+
+    if producer_actor is not None:
+        _actor_gone(producer_actor)
+    result = verify_epoch_inventory(
+        files,
+        recipe=recipe,
+        guard=guard,
+        intent=intent,
+        selection=selection,
+        expected_actor=producer_actor,
+    )
+    require(result["execution_authority"] is False, "epoch-history-not-authority")
+    return result
+
+
 def _census_paths(value, root):
     # Exact native census rows, not counts or report-field authority.
     require(type(value) is list, "native-original-census-list-required")
@@ -315,7 +339,17 @@ def _role_graph(
             "actual-native-intake-schemas",
         )
         require(
-            set(proof) == {"schema", "ownership", "expires_at", "pdf_readmission"}
+            set(proof)
+            in (
+                {"schema", "ownership", "expires_at", "pdf_readmission"},
+                {
+                    "schema",
+                    "ownership",
+                    "expires_at",
+                    "pdf_readmission",
+                    "credential_epoch",
+                },
+            )
             and type(proof["expires_at"]) in (int, float)
             and math.isfinite(proof["expires_at"]),
             "closed-intake-effect-proof-not-live",
@@ -437,17 +471,43 @@ def _role_graph(
         require(result_items[key] in holds, "native-result-exact-held-body")
     additions = set(files) - set(old)
     require(len(roles) == 56, "independent-original56-causal-roles")
+    require(
+        actors and all(actor == actors[0] for actor in actors),
+        "independent-closed-native-producer-actor",
+    )
+    epochs = closed_epoch_inventory(
+        files,
+        recipe=state_ref(previous / "native-stage-recipe.json"),
+        guard=state_ref(previous / "retained-guard.json"),
+        intent=record["intent"],
+        selection=record["selection"],
+        producer_actor=actors[0],
+    )
+    for key in sorted(REQUIRED):
+        effect = _read(files[str(events / (key + "-intake-effect-scope.json"))])
+        if "credential_epoch" in effect:
+            pointer = effect["credential_epoch"]
+            require(
+                epochs["roles"].get(pointer["path"]) == "native-credential-epoch-commit"
+                and pointer
+                == {
+                    field: files[pointer["path"]][field] for field in ("path", "sha256")
+                },
+                "closed-intake-sealed-epoch-chain-member",
+            )
+    require(not set(epochs["roles"]) & set(roles), "epoch-roles-distinct")
+    roles.update(epochs["roles"])
     base_roles = dict(roles)
     if prefix is None:
         require(
-            len(additions) == 56 and additions == set(roles),
+            len(additions) == 56 + len(epochs["roles"]) and additions == set(roles),
             "finite56-role-graph-complete",
         )
     else:
         require(
             len(prefix["roles"]) == 2
             and not (set(prefix["roles"]) & (set(old) | set(roles)))
-            and len(additions) == 58
+            and len(additions) == 58 + len(epochs["roles"])
             and additions == set(roles) | set(prefix["roles"]),
             "exact-original56-plus-two-authenticated-denial-roles",
         )
