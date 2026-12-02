@@ -514,6 +514,16 @@ def observe(args, library, roots, *, root_owner_fd):
         and prior["terminal_recovery"]["closure"] is not None,
         "materialized-nested-terminal-record-required",
     )
+    if os.path.lexists(previous / "result.json"):
+        # A native terminal result is a distinct cut, not an exception to the
+        # first-binding grammar. Its closed graph never readmits UNKNOWNs.
+        from millefeuille.domain.ordinary_terminal_result_resume import (
+            observe as terminal_result_observe,
+        )
+
+        return terminal_result_observe(
+            args, library, roots, root_owner_fd=root_owner_fd
+        )
     require(
         not os.path.lexists(previous / "result.json"),
         "result-bearing-cut-not-first-binding",
@@ -903,6 +913,14 @@ def normalize_stop(context):
 def validate_closure(
     value, rows, current_invocation, execution_pins, expected_pdf_plan=None
 ):
+    if "terminal_result_history" in value:
+        from millefeuille.domain.ordinary_terminal_result_resume import (
+            validate_closure as validate_terminal_result_closure,
+        )
+
+        return validate_terminal_result_closure(
+            value, rows, current_invocation, execution_pins, expected_pdf_plan
+        )
     from millefeuille.domain import ordinary_stopped_terminal as t
     from millefeuille.domain import parallel_stage_receipts as j
     from millefeuille.domain.ordinary_retained import pin
