@@ -181,13 +181,39 @@ def _local(run_dir):
 
 
 def _pdf_paths(run):
+    run = safe_path(run)
+    if (run / "multi-intake.json").exists():
+        from millefeuille.domain.multi_pdf_intake import load_scope, physical_sources
+
+        return tuple(safe_path(d["path"]) for d in physical_sources(load_scope(run)))
     from millefeuille.domain.native_readmission_paths import stage_root
 
     work = stage_root(run)
     return (run.parent.parent / "source.pdf", work / "ocr/direct-mistral/original.pdf")
 
 
+def source_identity(binding, path):
+    """Exact source identity for one physical copy of an authenticated binding."""
+    if binding.get("source_kind") == "multi":
+        descriptors = {d["path"]: d for d in binding["source_descriptors"]}
+        require(str(path) in descriptors)
+        source = descriptors[str(path)]
+        return {
+            "sha256": source["sha256"],
+            "byte_size": source["byte_size"],
+            "md5": source["original_md5"],
+        }
+    return {
+        "sha256": binding["source"]["sha256"],
+        "byte_size": binding["source"]["byte_size"],
+        "md5": binding["attachment_md5"],
+    }
+
+
 def _pdf(path, binding):
+    if binding.get("source_kind") == "multi":
+        source = source_identity(binding, path)
+        return _pdf(path, {"source": source, "attachment_md5": source["md5"]})
     before = path.stat(follow_symlinks=False)
     raw = read_bytes(path, PDF_CAP)
     require(raw.startswith(b"%PDF-") and len(raw) == binding["source"]["byte_size"])
@@ -217,6 +243,10 @@ def _pdf(path, binding):
 
 
 async def _cloud(manifest, binding):
+    if binding.get("source_kind") == "multi":
+        from millefeuille.domain.multi_pdf_science import cloud_readback
+
+        return await cloud_readback(manifest, binding)
     from millefeuille.cli.standalone import _get, _json
     from millefeuille.credentials import credential_value
 
@@ -272,6 +302,10 @@ async def _cloud(manifest, binding):
 
 
 def _receipt(receipt, binding):
+    if binding.get("source_kind") == "multi":
+        from millefeuille.domain.multi_pdf_science import verify_cloud_receipt
+
+        return verify_cloud_receipt(receipt, binding)
     require(receipt["method"] == "fresh-zotero-metadata-and-bounded-download/v1")
     require(receipt["binding_sha256"] == digest(binding))
     require(receipt["pdf_sha256"] == binding["source"]["sha256"])
@@ -284,6 +318,13 @@ def _receipt(receipt, binding):
 
 def validate_completed_retention(run_dir):
     """Local historical receipt validation, not a claim of current cloud existence."""
+    run = safe_path(run_dir)
+    if (run / "multi-intake.json").exists():
+        from millefeuille.domain.parallel_native_stages import (
+            validate_epoch_completed_retention,
+        )
+
+        return validate_epoch_completed_retention(run)
     run, _, binding = _local(run_dir)
     intent = load(run / "07-retention-intent.json")
     done = load(run / "08-retention-completed.json")

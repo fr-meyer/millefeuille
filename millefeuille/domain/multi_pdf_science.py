@@ -47,6 +47,13 @@ def _verify_group(scope: MultiPDFScope, reading: Mapping[str, Any]) -> dict[str,
         for name in ("summary-request.json", "summary-response.json", "scientific.json")
     )
     validate_response(request, response)
+    from millefeuille.domain.pipeline_receipts import admission_records
+
+    records = admission_records(root / "summary-request.json")
+    _need(
+        records and records[-1]["state"] == "DISPATCH_RESERVED",
+        "group dispatch custody absent",
+    )
     _need(
         request["request_id"]
         == n.digest({k: v for k, v in request.items() if k != "request_id"}),
@@ -143,7 +150,12 @@ def analyze_scope(scope: MultiPDFScope) -> dict[str, Any]:
         # A partial existing group is conservatively held. Existing C4 recovery
         # must reconcile it; a different root would duplicate an uncertain call.
         _need(
-            not root.exists(), "partial group analysis requires native reconciliation"
+            not root.exists()
+            or (
+                (root / "summary-request.json").exists()
+                and (root / "summary-response.json").exists()
+            ),
+            "unknown group effect requires native reconciliation, no replay",
         )
         _mkdir(root.parent)
         with publishing(root):
@@ -242,6 +254,7 @@ def _corrected_projection(run: Path, revision: int) -> dict[str, Any]:
     )
     request, response = _load(request_path), _load(response_path)
     validate_response(request, response)
+    require_gpt_route(run, request, response)
     _need(
         request["request_id"]
         == n.digest({k: v for k, v in request.items() if k != "request_id"})
@@ -261,7 +274,26 @@ def _corrected_projection(run: Path, revision: int) -> dict[str, Any]:
         "corrected multi-scientific lineage drift",
     )
     actual = _load(source)
-    summary = response["output"].get("summary")
+    output = response["output"]
+    resolution = _load(source.parent / "resolution.json")
+    _need(
+        set(output) == {"summary", "resolution", "repairable"}
+        and output["repairable"] is True
+        and isinstance(output["resolution"], str)
+        and bool(output["resolution"].strip()),
+        "unrepairable scientific correction",
+    )
+    _need(
+        resolution
+        == {
+            "parent_revision": revision - 1,
+            "review": packet["findings"],
+            "resolution": output["resolution"],
+            "repairable": True,
+        },
+        "correction resolution drift",
+    )
+    summary = output.get("summary")
     _need(isinstance(summary, str) and 1 <= len(summary) <= 50000, "invalid correction")
     expected = {
         **parent,
@@ -315,41 +347,17 @@ def review_materials(run: Path, *, revision: int = 0) -> dict[str, Path]:
 def _source_descriptors(
     scope: MultiPDFScope, ocr: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
-    from millefeuille.domain.source_packs import source_ref_for_attachment_key
+    from millefeuille.domain.multi_pdf_intake import physical_sources, verify_source
 
-    sources = []
-    for member, receipt in zip(scope.members, ocr["members"], strict=True):
-        source = receipt["source"]
-        candidates = [
-            ("downloaded-original", scope.member_path(member)),
-            (
-                "source-pack-member",
-                scope.pack / source_ref_for_attachment_key(member.attachment_key),
-            ),
-        ]
-        # Existing chunk transport retains its immutable original; serialized
-        # request chunks are memory-only, never invented as on-disk source.pdf.
-        base = scope.ocr_root(member) / "direct-mistral"
-        candidates.append(("ocr-original-copy", base / "original.pdf"))
-        for kind, path in candidates:
-            raw = _read(path, max(source["byte_size"], MAX_EVIDENCE_BYTES))
-            _need(
-                n.sha(raw) == source["sha256"] and len(raw) == source["byte_size"],
-                "retention original identity drift",
-            )
-            sources.append(
-                {
-                    "attachment_key": member.attachment_key,
-                    "reading_group": member.reading_group,
-                    "kind": kind,
-                    "path": str(path),
-                    "sha256": n.sha(raw),
-                    "byte_size": len(raw),
-                    "original_md5": member.md5,
-                    "original_sha256": source["sha256"],
-                }
-            )
-    return sources
+    descriptors = list(physical_sources(scope))
+    for descriptor in descriptors:
+        verify_source(
+            scope,
+            Path(descriptor["path"]),
+            sha256=descriptor["sha256"],
+            byte_size=descriptor["byte_size"],
+        )
+    return descriptors
 
 
 def _seal_payload(scope: MultiPDFScope) -> dict[str, Any]:
@@ -403,11 +411,12 @@ def seal_multi_science(run: Path) -> dict[str, Any]:
 
 
 def verify_multi_science(reference: Mapping[str, Any]) -> dict[str, Any]:
-    """Independent exact-byte and semantic verification while originals exist.
+    """Exact source verification before and after genuine native retirement.
 
-    Missing/retired PDFs are NOT silently accepted. Parent must use the existing
-    native authenticated retirement witness route after source retirement; that
-    integration is deliberately not replaced by an untrusted callback here.
+    Absence is authenticated exclusively by the fixed native PREUNLINK+07
+    successor verifier, not a boolean, caller callback or synthetic tombstone.
+    Completed verification separately requires the actual durable08 and the
+    genuine publication/review/readback chain for every original source copy.
     """
     _need(reference.get("schema") == REFERENCE_SCHEMA, "unsupported science reference")
     run = n.safe_path(reference["run_dir"])
@@ -539,4 +548,149 @@ def scientific_note(
                 "relations": {},
             }
         ],
+    )
+
+
+def science_evidence(run: Path) -> dict[str, Any]:
+    """Current canonical deferred-seal source, including authenticated retirement."""
+    from millefeuille.domain.deferred_final import RECEIPT, _checkpoint_entries
+    from millefeuille.domain.multi_pdf_intake import physical_sources, validate_manifest
+
+    scope = load_scope(run)
+    manifest, _, _ = validate_manifest(run)
+    reference = {
+        "schema": REFERENCE_SCHEMA,
+        "run_dir": str(run),
+        "seal": _pin(run / "multi-science-seal.json"),
+    }
+    seal = verify_multi_science(reference)
+    _need(
+        manifest["source"]["sha256"] == seal["source_hash"],
+        "manifest/science source drift",
+    )
+    paths = [
+        p
+        for p in _checkpoint_entries(run, recursive=True)
+        if p.is_file() and p.name != RECEIPT
+    ]
+    paths += [scope.paper / "reservation.json", scope.paper / "manifest.json"]
+    paths += [
+        p
+        for p in _checkpoint_entries(scope.paper / "source-pack", recursive=True)
+        if p.is_file()
+    ]
+    files = {
+        str(p.relative_to(scope.paper)): n.sha(
+            _read(p, max(MAX_EVIDENCE_BYTES, p.stat().st_size))
+        )
+        for p in paths
+    }
+    for descriptor in physical_sources(scope):
+        files[str(Path(descriptor["path"]).relative_to(scope.paper))] = descriptor[
+            "sha256"
+        ]
+    return {"binding": _load(scope.paper / "reservation.json"), "files": files}
+
+
+def retention_binding(run, native_binding, chain):
+    """Typed exact native epoch retirement binding, not the legacy clean chain."""
+    from millefeuille.domain.multi_pdf_intake import physical_sources, validate_manifest
+
+    scope = load_scope(run)
+    manifest, _, _ = validate_manifest(run)
+    project(run, revision=chain["revision"])
+    return {
+        "schema": "millefeuille-native-epoch-retention-binding/v1",
+        "source_kind": "multi",
+        "run_dir": str(run),
+        "run_id": run.name,
+        "library_type": manifest["library_type"],
+        "library_id": manifest["library_id"],
+        "item_key": manifest["item_key"],
+        "source": manifest["source"],
+        "source_descriptors": list(physical_sources(scope)),
+        "native_binding": native_binding,
+        "canonical_chain_sha256": n.digest(chain),
+        "revision": chain["revision"],
+        "epoch": chain["epoch"],
+    }
+
+
+async def cloud_readback(manifest, binding):
+    """Existing safe remote metadata/download/readback for EVERY original."""
+    from datetime import UTC, datetime
+
+    from millefeuille.domain.standalone_retention import _cloud, _receipt
+
+    results = []
+    for member in manifest["source"]["members"]:
+        # Narrow per-member view of the genuine source; not a synthetic whole PDF.
+        view = {**manifest, "attachment_key": member["attachment_key"]}
+        identity = {
+            "source": {"sha256": member["sha256"], "byte_size": member["byte_size"]},
+            "attachment_md5": member["md5"],
+        }
+        receipt, raw = await _cloud(view, identity)
+        _receipt(receipt, identity)
+        del raw
+        results.append(
+            {
+                "attachment_key": member["attachment_key"],
+                "member_binding": identity,
+                "receipt": receipt,
+            }
+        )
+    value = {
+        "method": "fresh-zotero-all-multi-originals/v1",
+        "verified_at": datetime.now(UTC).isoformat(),
+        "binding_sha256": n.digest(binding),
+        "members": results,
+    }
+    verify_cloud_receipt(value, binding)
+    return value, None
+
+
+def verify_cloud_receipt(receipt, binding):
+    from datetime import datetime
+
+    from millefeuille.domain.standalone_retention import _receipt
+
+    _need(
+        receipt["method"] == "fresh-zotero-all-multi-originals/v1"
+        and receipt["binding_sha256"] == n.digest(binding),
+        "multi remote binding drift",
+    )
+    _need(
+        datetime.fromisoformat(receipt["verified_at"]).tzinfo is not None,
+        "remote verification time",
+    )
+    expected = {m["attachment_key"]: m for m in binding["source"]["members"]}
+    _need(len(receipt["members"]) == len(expected), "remote source count drift")
+    for observed in receipt["members"]:
+        member = expected.pop(observed["attachment_key"])
+        identity = {
+            "source": {"sha256": member["sha256"], "byte_size": member["byte_size"]},
+            "attachment_md5": member["md5"],
+        }
+        _need(observed["member_binding"] == identity, "remote member descriptor drift")
+        _receipt(observed["receipt"], identity)
+    _need(not expected, "remote source missing")
+
+
+def require_gpt_route(run, request=None, response=None):
+    """Multi GPT work/readback is supported OpenClaw ChatGPT OAuth only."""
+    if not (Path(run) / "multi-intake.json").exists():
+        return
+    if response is None:
+        from millefeuille.domain.native_sdk_bridge import selected
+
+        _need(selected(), "multi GPT work requires supported OpenClaw OAuth")
+        return
+    transport = response.get("transport_evidence", {})
+    _need(
+        request["auth_class"] == "subscription_oauth"
+        and transport.get("kind") == "openclaw-native-sdk-process/v1"
+        and transport.get("endpoint")
+        == "https://chatgpt.com/backend-api/codex/responses",
+        "multi GPT response is not supported OpenClaw ChatGPT OAuth",
     )

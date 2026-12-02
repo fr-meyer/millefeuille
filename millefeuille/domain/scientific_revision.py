@@ -178,6 +178,8 @@ def science_path(run, revision=0):
     from millefeuille.domain.native_readmission_paths import analysis_root, final_root
 
     n.require(type(revision) is int and revision >= 0)
+    if not revision and (run / "multi-intake.json").exists():
+        return run / "analysis" / "multi-scientific.json"
     return (
         final_root(run) / f"revisions/{revision}/scientific.json"
         if revision

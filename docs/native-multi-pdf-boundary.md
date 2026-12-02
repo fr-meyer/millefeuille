@@ -3,8 +3,10 @@
 This is a product library boundary for the existing C4 `NativeStageDriver` item
 worker, not another batch coordinator or a CLI launcher. No batch, selection,
 credential configuration, final classifier, reviewer, publication or retirement
-implementation is replaced. These two modules introduce **new schemas** and are
-not automatically wired into singleton consumers by importing them.
+implementation is replaced. These modules introduce **new schemas**. Canonical
+manifest, OCR, clean-science, note, revision, native binding and fixed native
+epoch-retention consumers explicitly dispatch on that typed multi schema;
+singleton and original85 qualified readers retain their existing branch.
 
 ## Input and custody
 
@@ -49,7 +51,9 @@ request admission, deadline, credential, effect and chunk limits still apply.
    and its chunk planner/transport, requesting **mistral-ocr-latest**. Each member
    uses `run/ocr-members/ATTACHMENT/direct-mistral`. Completed effects are fully
    verified before reuse. Existing partial/unknown reservations are not retried
-   under a different namespace. Successful receipts bind every upload intent,
+   under a different namespace. The existing `max_ocr_requests` budget is consumed
+   across the WHOLE parent, not reset for each attachment (hard cap 64).
+   Successful receipts bind every upload intent,
    provider file ID, OCR intent, raw response and matching successful cleanup;
    chunk receipts retain distinct effect IDs and page offsets.
 3. `join_ocr_members(scope, receipts) -> dict`: requires the exact full member set,
@@ -134,27 +138,63 @@ has attachment/group, path, SHA256, size and original MD5/SHA identity. This is
 not a deletion grant. Existing retention must freshly verify every original's
 remote identity and preserve its journal/custody/no-last-recovery-path checks.
 
-Required shared integration, outside these modules' write ownership:
+## Existing native stage integration
 
-- C4 native row/producer/path custody must admit the new explicit member selection
-  and nested artifact namespaces; do not feed the genuine multi child set to
-  the singleton ordinary binding validator.
-- Native intake dispatch must call the member functions above, then analysis and
-  the seal, instead of singleton `paper_intake._discover`/completed-OCR assumptions.
-- Existing science projection, manifest lineage, `scientific_revision.science_path`
-  (revision 0 points to `analysis/multi-scientific.json`), note and independent
-  review path selection must dispatch to these interfaces for the new schema.
-  Decision API classification and the existing final stages stay in place.
-- Existing native retention must consume the full per-member census and record
-  authenticated retirement witnesses for all copies. **Post-retirement science
-  verification is not implemented in these modules:** verification deliberately
-  requires original/member PDFs and refuses absent files. The parent's existing
-  fixed native retirement-witness verifier must be extended for this new source
-  schema before terminal readback after deletion. No user-supplied callback or
-  unauthenticated retired=true flag can bypass this gate.
-- An interrupted group call without a final scientific artifact is held. The
-  parent's existing exact-effect recovery must authenticate a settled response
-  before adoption; these modules do not create a parallel recovery orchestrator.
+`NativeStageDriver.produce_intake(row,args)` selects typed multi
+`execute_native_intake(row,args)` **inside the existing native intake capability**.
+It validates `full_scope_selection.bindings_for_row`, preserves the genuine raw
+parent/complete-child transcript, creates the existing finite initial-paper
+reservation/selected/download-started transaction, and executes member download,
+Mistral extraction, group science and both the multi seal and existing canonical
+deferred-science seal. It creates no executor, queue, launcher or callback token.
+The scopeauthor-owned ordinary caller must select this producer for multi rows
+inside its existing `staged['intake']` context; tag-free singles retain their
+separate ordinary producer. Exact source/custody registration is owned by that
+same existing ordinary_retained implementation, not replaced here.
+
+`manifest_lineage.validate` and `completed_ocr.resolve/review_paths` dispatch the
+new typed source map. `clean_evidence.project`, `scientific_revision.science_path`
+and `scientific_note.prepared_note` dispatch the aggregate science and correction
+paths. `clean_final.prepare` accepts the frozen `registry_snapshot` already
+required by the existing epoch classifier; its original default registry and
+content/identity checks are unchanged. Native final classification remains the
+Decision API, and GPT taxonomy text/review/correction use supported OAuth only.
+
+Existing independent review receives the complete raw member/table records and
+current corrected scientific projection without overwriting revision 1 with the
+original summary. The existing exact verdict/correction, item CAS, epoch
+freshness, unknown-effect, note journal and independent readback checks remain
+in place. The native note writer rechecks every selected attachment. Fresh render
+and publication snapshots must retain the exact complete selected PDF membership,
+not just one preferred member.
+
+## Authenticated post-retirement closure
+
+The **existing fixed** `parallel_stage_receipts` native epoch successor producer
+and reader now dispatch typed multi. Before unlink it authenticates every local
+original's physical custody and the exact 3*N descriptor set, every member's fresh
+remote metadata/download MD5/SHA/size check, source pins, actor, native readback,
+07 intent and genuine PREUNLINK successor. Originals cannot be retired using a
+self-hashed descriptor list or by replacing an aggregate hash with one PDF hash.
+
+`standalone_retention._pdf_paths`, `_pdf`, `_cloud`, `_receipt` and
+`source_identity(binding,path)` dispatch per physical member identity. The native
+retention body keeps its existing intent, fsync, preunlink revalidation and
+no-last-recovery-path controls. `verify_source` allows an absent physical source
+only if that same fixed authenticated native PREUNLINK/07 successor verifies its
+exact member/path/hash/size. This spans the already-authorized unlink-to-durable08
+window but **does not claim completion**. `validate_epoch_completed_retention`
+separately requires the genuine durable08, all absent physical originals, the
+same cloud readback, exact intent hash, authentic source provenance and the full
+native review/publication/readback chain. No boolean or injected callback can
+explain absence. The multi science seal and scientific projection can therefore
+be independently read after that genuine retirement, without a synthetic PDF,
+synthetic receipt, new helper runner or credential refresh dependency.
+
+Interrupted group analysis with an authenticated existing request AND settled
+response can be projected through the same existing clean analyzer without a
+new provider call. Missing/unknown responses remain held under the existing
+native reconciliation authority; changing the directory never authorizes retry.
 
 No live acceptance is claimed. Offline evidence uses the real 94-parent input
 projection (six multi parents, 15 attachments, 11 distinct groups), six genuine

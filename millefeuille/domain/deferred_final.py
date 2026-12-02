@@ -17,6 +17,10 @@ def _sha(path):
 
 
 def _science_evidence(run, *, completed_reader_pins=None):
+    if (run / "multi-intake.json").exists():
+        from millefeuille.domain.multi_pdf_science import science_evidence
+
+        return science_evidence(run)
     from millefeuille.domain.native_readmission_paths import (
         analysis_root,
         stage_path,

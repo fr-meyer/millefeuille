@@ -56,13 +56,17 @@ def directory(run, revision=0):
     return final_directory(run, revision)
 
 
-def prepare(run_dir, store, *, revision=0):
+def prepare(run_dir, store, *, revision=0, registry_snapshot=None):
     run = safe_path(run_dir)
     root = directory(run, revision)
     registry = (
-        taxonomy.validate(load(root / "selected-taxonomy.json"))
-        if root.exists()
-        else taxonomy.current(store)
+        taxonomy.validate(registry_snapshot)
+        if registry_snapshot is not None
+        else (
+            taxonomy.validate(load(root / "selected-taxonomy.json"))
+            if root.exists()
+            else taxonomy.current(store)
+        )
     )
     initial = taxonomy.validate(
         load(safe_path(store) / "initialization.json")["initial_registry"]

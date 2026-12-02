@@ -282,6 +282,19 @@ def bind(
         "execution_source_pins": r["execution_source_pins"],
         "root": str(root),
     }
+    if science["binding"].get("source_kind") == "multi":
+        from millefeuille.domain.multi_pdf_intake import (
+            load_scope,
+            normalized_selection,
+        )
+
+        n.require(normalized_selection(row) == load_scope(run).selection)
+        n.require(science["binding"]["row_sha256"] == n.digest(row))
+        value.update(
+            source_kind="multi",
+            manifest=_ref(run.parent.parent / "manifest.json"),
+            selected=_ref(run / "00-selected.json"),
+        )
     if completed_checkpoint is not None:
         value["completed_checkpoint"] = completed_checkpoint
     subject = {"science": science_reference}
@@ -327,6 +340,20 @@ def verify_binding(reference):
         n.require(checkpoint["science_receipt"] == value["science_receipt"])
     run = n.safe_path(value["run_dir"])
     paper = run.parent.parent
+    if value.get("source_kind") == "multi":
+        from millefeuille.domain.multi_pdf_intake import (
+            load_scope,
+            normalized_selection,
+        )
+
+        n.require(value["manifest"] == _ref(paper / "manifest.json"))
+        n.require(value["selected"] == _ref(run / "00-selected.json"))
+        selected_rows = checked(value["selection"])["candidates"]
+        source_row = next(
+            row for row in selected_rows if row["item_key"] == value["item_key"]
+        )
+        n.require(normalized_selection(source_row) == load_scope(run).selection)
+        n.require(n.digest(source_row) == science["binding"]["row_sha256"])
     n.require(
         science["run_dir"] == str(run)
         and science["source_pins"] == value["source_producer_pins"]
@@ -375,7 +402,14 @@ def verify_binding(reference):
 
                 n.require(target in _pdf_paths(run))
                 local = verify_native_epoch_retired_source(str(run))
-                n.require(local["source"]["sha256"] == digest)
+                if local.get("source_kind") == "multi":
+                    descriptors = {d["path"]: d for d in local["source_descriptors"]}
+                    n.require(
+                        str(target) in descriptors
+                        and descriptors[str(target)]["sha256"] == digest
+                    )
+                else:
+                    n.require(local["source"]["sha256"] == digest)
                 n.require(not target.exists() and not target.is_symlink())
             continue
         n.require(_sha(target) == digest)
@@ -698,12 +732,21 @@ def checkpoint(science_reference, row, config, producer_source):
         / ("user-" + config["library_id"] + "-" + row["item_key"])
     )
     n.require(science["binding"]["library_id"] == config["library_id"])
-    compare_selected(
-        row["selected"],
-        n.load(run / "00-selected.json"),
-        tag=config["tag"],
-        library=config["library_id"],
-    )
+    if row.get("source_kind") == "multi":
+        from millefeuille.domain.multi_pdf_intake import (
+            load_scope,
+            normalized_selection,
+        )
+
+        n.require(n.load(run / "00-selected.json") == row["selected"])
+        n.require(normalized_selection(row) == load_scope(run).selection)
+    else:
+        compare_selected(
+            row["selected"],
+            n.load(run / "00-selected.json"),
+            tag=config["tag"],
+            library=config["library_id"],
+        )
     roots = list(_native_entries(run / "parallel-native"))
     # Multiple explicitly admitted pass recipes need an explicit predecessor
     # selector. Never infer newest by mtime/directory order or overwrite history.
@@ -2370,7 +2413,7 @@ def verify_native_epoch_retention_owner(proof_path, proof_sha256):
         binding["reservation"],
         binding["selected"],
     ]
-    return {
+    result = {
         "schema": "millefeuille-native-epoch-retention-owner/v1",
         "producer_authenticated": True,
         "native_binding": started["binding"],
@@ -2380,6 +2423,13 @@ def verify_native_epoch_retention_owner(proof_path, proof_sha256):
         "deletion_set": [str(p) for p in _pdf_paths(Path(binding["run_dir"]))],
         "retention07_hook": facts["retention07_hook"],
     }
+    if binding.get("source_kind") == "multi":
+        from millefeuille.domain.multi_pdf_intake import load_scope, physical_sources
+
+        descriptors = list(physical_sources(load_scope(Path(binding["run_dir"]))))
+        n.require(set(result["deletion_set"]) == {d["path"] for d in descriptors})
+        result.update(source_kind="multi", source_descriptors=descriptors)
+    return result
 
 
 def produce_native_epoch_retirement_successor(intent_reference):
@@ -2413,8 +2463,14 @@ def produce_native_epoch_retirement_successor(intent_reference):
     n.require(
         set(original["originals"]) == set(intent["files"]) == set(owner["deletion_set"])
     )
+    descriptors = {d["path"]: d for d in binding.get("source_descriptors", [])}
     for path, before in original["originals"].items():
-        n.require(before["sha256"] == binding["source"]["sha256"])
+        expected_sha = (
+            descriptors[path]["sha256"]
+            if binding.get("source_kind") == "multi"
+            else binding["source"]["sha256"]
+        )
+        n.require(before["sha256"] == expected_sha)
         n.require(Path(path).exists())
         n.require(n.sha(n.read_bytes(path)) == before["sha256"])
         n.require(
@@ -2531,9 +2587,24 @@ def _epoch_successor_core(intent_reference, transition_reference):
     n.require(native["item_key"] == canonical["item_key"] == transition["item_key"])
     n.require(native["run_dir"] == canonical["run_dir"] == transition["run_dir"])
     n.require(set(intent["files"]) == set(transition["originals"]))
-    n.require(len(intent["files"]) == 2)
+    multi = intent["binding"].get("source_kind") == "multi"
+    if multi:
+        from millefeuille.domain.multi_pdf_intake import load_scope, physical_sources
+        from millefeuille.domain.multi_pdf_science import verify_cloud_receipt
+
+        descriptors = list(physical_sources(load_scope(Path(canonical["run_dir"]))))
+        n.require(intent["binding"]["source_descriptors"] == descriptors)
+        n.require(set(intent["files"]) == {d["path"] for d in descriptors})
+        n.require(len(descriptors) == 3 * len(canonical["source"]["members"]))
+        verify_cloud_receipt(intent["cloud_readback"], intent["binding"])
+        by_path = {d["path"]: d for d in descriptors}
+    else:
+        n.require(len(intent["files"]) == 2)
     for path, original in transition["originals"].items():
-        n.require(original["sha256"] == canonical["source"]["sha256"])
+        expected_sha = (
+            by_path[path]["sha256"] if multi else canonical["source"]["sha256"]
+        )
+        n.require(original["sha256"] == expected_sha)
         n.require(str(intent["files"][path]["size"]) == original["custody"]["size"])
         n.require(
             all(

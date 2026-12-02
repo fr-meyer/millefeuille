@@ -12,6 +12,11 @@ from millefeuille.domain.pipeline_receipts import save as save_artifact
 
 def prepared_note(run, manifest, selected, evidence, final):
     """Exact pure producer recipe; no review, publication or filesystem writes."""
+    if manifest.get("source_kind") == "multi":
+        from millefeuille.domain.multi_pdf_science import scientific_note
+
+        revision = evidence.get("provenance", {}).get("revision", 0)
+        return scientific_note(run, final, revision=revision)
     key = manifest["item_key"]
     library = str(manifest["library_id"])
     identity = "sha256:" + n.digest(

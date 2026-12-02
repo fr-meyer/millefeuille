@@ -84,6 +84,12 @@ def _publish(path: Path, raw: bytes) -> None:
     from millefeuille.domain.final_durability import publish
 
     _mkdir(path.parent)
+    if path.exists():
+        _need(
+            _read(path, max(len(raw), MAX_EVIDENCE_BYTES)) == raw,
+            "immutable publication differs",
+        )
+        return
     with publishing(path):
         publish(path, raw)
 
@@ -439,7 +445,8 @@ def verify_member_ocr(
         and source["md5"] == member.md5
         and evidence["raw_response_sha256"] == n.sha(raw)
         and evidence["fulltext_sha256"] == n.sha(fulltext)
-        and evidence["cleanup"] == cleanup["status"] == "deleted",
+        and evidence["cleanup"] == cleanup["status"] == "deleted"
+        and evidence["original_pdf_path"] == str(base / "original.pdf"),
         "OCR source/model/cleanup drift",
     )
     pages = response["pages"]
@@ -522,12 +529,18 @@ def verify_member_ocr(
     }
 
 
-def extract_member(member: MemberSpec, scope: MultiPDFScope) -> dict[str, Any]:
+def extract_member(
+    member: MemberSpec, scope: MultiPDFScope, *, max_ocr_requests: int = 64
+) -> dict[str, Any]:
     """Use existing Mistral/chunk transport, no retry, no second upload namespace."""
     from millefeuille.clients.direct_mistral import extract_pdf
     from millefeuille.domain.deferred_execution import publishing
 
     _admit(scope, "ocr")
+    _need(
+        type(max_ocr_requests) is int and 1 <= max_ocr_requests <= 64,
+        "remaining native OCR request budget",
+    )
     path = scope.member_path(member)
     source = _load(scope.run / "member-downloads" / (member.attachment_key + ".json"))
     _need(source["member"] == asdict(member), "download selection differs")
@@ -549,6 +562,7 @@ def extract_member(member: MemberSpec, scope: MultiPDFScope) -> dict[str, Any]:
             root,
             model="mistral-ocr-latest",
             admission=lambda: _admit(scope, "ocr"),
+            max_ocr_requests=max_ocr_requests,
         )
     return verify_member_ocr(member, base, source["source"])
 
@@ -583,7 +597,9 @@ def join_ocr_members(
     # originals individually; subsequent retention includes ALL of these copies.
     _mkdir(scope.pack.parent)
     was_new = not scope.pack.exists()
-    with publishing(scope.pack):
+    from contextlib import nullcontext
+
+    with publishing(scope.pack) if was_new else nullcontext():
         pack = write_source_pack_from_recovered_pdfs(
             evidence_records=records,
             source_pack_root=scope.pack_root,
@@ -651,10 +667,11 @@ def _verify_receipts(
             and download["source"]["byte_size"] == member.byte_size,
             "download source binding drift",
         )
-        raw = _read(scope.member_path(member), ORIGINAL_MAX_BYTES)
-        _need(
-            _verify_pdf_bytes(member, raw) == download["source"]["sha256"],
-            "original drift",
+        verify_source(
+            scope,
+            scope.member_path(member),
+            sha256=download["source"]["sha256"],
+            byte_size=download["source"]["byte_size"],
         )
         actual = verify_member_ocr(
             member, scope.ocr_root(member) / "direct-mistral", download["source"]
@@ -781,10 +798,11 @@ def verify_ocr_join(scope: MultiPDFScope) -> dict[str, Any]:
             source["ref"] == member.source_ref and source["sha256"] == member.sha256,
             "pack member hash/ref drift",
         )
-        raw = _read(scope.pack / member.source_ref, ORIGINAL_MAX_BYTES)
-        _need(
-            n.sha(raw) == member.sha256 and len(raw) == source["byte_size"],
-            "pack PDF drift",
+        verify_source(
+            scope,
+            scope.pack / member.source_ref,
+            sha256=member.sha256,
+            byte_size=source["byte_size"],
         )
     _need(not expected_refs, "pack member missing")
     expected, fulltext, readings = _compose(scope, actual, source_scope)
@@ -802,3 +820,358 @@ def verify_ocr_join(scope: MultiPDFScope) -> dict[str, Any]:
             "reading text drift",
         )
     return stored
+
+
+def normalized_selection(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the scope author's genuine complete row without dropping children."""
+    from millefeuille.domain.full_scope_selection import bindings_for_row
+
+    library = str(row["library_id"])
+    checked = bindings_for_row(row, library)
+    _need(checked["source_kind"] == "multi", "multi row required")
+    selected = row["selected"]
+    children = n.parse(selected["children_raw_utf8"].encode())
+    return {
+        "item_key": row["item_key"],
+        "attachments": [dict(m) for m in row["members"]],
+        "reading_groups": sorted(g["reading_id"] for g in row["reading_groups"]),
+        "item": selected["item"],
+        "children": children,
+        "selected_proof": selected,
+        "row_sha256": n.digest(row),
+    }
+
+
+def physical_sources(scope: MultiPDFScope) -> tuple[dict[str, Any], ...]:
+    """Deterministic original census, reconstructible without opening retired PDFs."""
+    result = []
+    for member in scope.members:
+        download = _load(
+            scope.run / "member-downloads" / (member.attachment_key + ".json")
+        )
+        _need(download["member"] == asdict(member), "source descriptor selection drift")
+        source = download["source"]
+        for kind, path in (
+            ("downloaded-original", scope.member_path(member)),
+            (
+                "source-pack-member",
+                scope.pack / source_ref_for_attachment_key(member.attachment_key),
+            ),
+            (
+                "ocr-original-copy",
+                scope.ocr_root(member) / "direct-mistral" / "original.pdf",
+            ),
+        ):
+            result.append(
+                {
+                    "attachment_key": member.attachment_key,
+                    "reading_group": member.reading_group,
+                    "kind": kind,
+                    "path": str(path),
+                    "sha256": source["sha256"],
+                    "byte_size": source["byte_size"],
+                    "original_md5": member.md5,
+                    "original_sha256": source["sha256"],
+                }
+            )
+    return tuple(result)
+
+
+def verify_source(
+    scope: MultiPDFScope, path: Path, *, sha256: str, byte_size: int
+) -> None:
+    """Only the fixed genuine native PREUNLINK successor can explain absence."""
+    path = n.safe_path(path)
+    if path.exists():
+        raw = _read(path, ORIGINAL_MAX_BYTES)
+        _need(n.sha(raw) == sha256 and len(raw) == byte_size, "physical source drift")
+        return
+    from millefeuille.domain.parallel_stage_receipts import (
+        verify_native_epoch_retired_source,
+    )
+
+    binding = verify_native_epoch_retired_source(str(scope.run))
+    _need(
+        binding.get("source_kind") == "multi", "not an authenticated multi retirement"
+    )
+    descriptors = {d["path"]: d for d in binding["source_descriptors"]}
+    _need(str(path) in descriptors, "missing source outside retirement census")
+    _need(
+        descriptors[str(path)]["sha256"] == sha256
+        and descriptors[str(path)]["byte_size"] == byte_size,
+        "retired source descriptor drift",
+    )
+    _need(not path.is_symlink(), "retired source symlink")
+
+
+def validate_manifest(run: Path, *, require_pdf: bool = True):
+    """Typed manifest/selection lineage; absence always needs genuine retirement."""
+    scope = load_scope(run)
+    manifest = _load(scope.paper / "manifest.json")
+    reservation = _load(scope.paper / "reservation.json")
+    selected = _load(scope.run / "00-selected.json")
+    _need(
+        manifest["schema_version"] == "millefeuille-native-multi-source-pack/v1",
+        "multi manifest schema",
+    )
+    _need(
+        reservation["schema"] == "millefeuille-native-multi-pdf-reservation/v1",
+        "multi reservation schema",
+    )
+    _need(
+        all(manifest[k] == v for k, v in reservation.items()), "multi reservation drift"
+    )
+    _need(
+        reservation == _load(scope.run / "01-download-started.json"),
+        "multi start drift",
+    )
+    _need(
+        reservation["run_id"] == scope.run.name
+        and reservation["item_key"] == scope.item_key,
+        "multi run drift",
+    )
+    _need(
+        selected == scope.selection["selected_proof"],
+        "complete selected transcript drift",
+    )
+    from millefeuille.domain.full_scope_selection import multi_source_row
+
+    rebuilt = multi_source_row(
+        scope.selection["item"],
+        scope.selection["children"],
+        reservation["members"],
+        reservation["reading_groups"],
+        library_id=reservation["library_id"],
+        selected=selected,
+    )
+    _need(
+        normalized_selection(rebuilt) == scope.selection,
+        "raw complete multi transcript drift",
+    )
+    _need(
+        n.digest(rebuilt) == reservation["row_sha256"] == scope.selection["row_sha256"],
+        "accepted multi row drift",
+    )
+    _need(
+        reservation["selection_sha256"] == n.digest(scope.selection),
+        "accepted selection commitment drift",
+    )
+    _need(
+        manifest["source"]["kind"] == "multi-pdf"
+        and manifest["source"]["ref"]
+        == str(scope.pack.relative_to(scope.paper) / "manifest.json"),
+        "multi source map ref drift",
+    )
+    _need(
+        manifest["provenance"]
+        == {
+            "intake_method": "live-zotero-api-multi-pdf",
+            "selection_ref": f"runs/{scope.run.name}/00-selected.json",
+        }
+        and manifest["verification"] == "per-member-fresh-md5-size-and-sha256",
+        "multi provenance drift",
+    )
+    _need(
+        manifest["source"]["members"]
+        == [
+            asdict(m)
+            | {
+                "sha256": _load(
+                    scope.run / "member-downloads" / (m.attachment_key + ".json")
+                )["source"]["sha256"]
+            }
+            for m in scope.members
+        ],
+        "manifest member set drift",
+    )
+    _need(
+        manifest["source"]["sha256"]
+        == aggregate_source_hash(m["sha256"] for m in manifest["source"]["members"]),
+        "multi source aggregate drift",
+    )
+    _need(
+        manifest["source"]["byte_size"] == sum(m.byte_size for m in scope.members),
+        "aggregate byte size drift",
+    )
+    for member in scope.members:
+        source = _load(
+            scope.run / "member-downloads" / (member.attachment_key + ".json")
+        )["source"]
+        # require_pdf=False is a reader policy, not authority to ignore absence.
+        verify_source(
+            scope,
+            scope.member_path(member),
+            sha256=source["sha256"],
+            byte_size=source["byte_size"],
+        )
+    return (
+        manifest,
+        selected,
+        {
+            "manifest_sha256": n.sha(_read(scope.paper / "manifest.json")),
+            "original_run_id": scope.run.name,
+            "run_id": scope.run.name,
+            "source_kind": "multi",
+            "selection_sha256": n.digest(scope.selection),
+        },
+    )
+
+
+def execute_native_intake(row, args):
+    """Existing C4 worker body; no executor, alternate coordinator or launcher."""
+    import asyncio
+    import uuid
+
+    from millefeuille.domain.deferred_execution import publishing
+    from millefeuille.domain.deferred_final import seal
+    from millefeuille.domain.final_durability import sync
+    from millefeuille.domain.multi_pdf_science import analyze_scope, seal_multi_science
+    from millefeuille.domain.parallel_item_scope import require_current
+    from millefeuille.domain.pipeline_guards import stage
+
+    selection = normalized_selection(row)
+    key, library = row["item_key"], str(row["library_id"])
+    paper = n.safe_path(args.output_dir) / ("user-" + library + "-" + key)
+    facts = require_current(paper, role="discovery")
+    _need(
+        facts["stage"] == "intake" and facts["run"] is None,
+        "existing native intake required",
+    )
+    _need(
+        not paper.exists(),
+        "existing multi paper needs exact native continuation, no replay",
+    )
+    run_id = uuid.uuid4().hex
+    run = paper / "runs" / run_id
+    reservation = {
+        "schema": "millefeuille-native-multi-pdf-reservation/v1",
+        "source_kind": "multi",
+        "run_id": run_id,
+        "library_type": "user",
+        "library_id": library,
+        "item_key": key,
+        "item_version": selection["item"]["version"],
+        "selection_sha256": n.digest(selection),
+        "row_sha256": n.digest(row),
+        "members": row["members"],
+        "reading_groups": row["reading_groups"],
+        "max_items": 1,
+        "zotero_writeback": "none",
+    }
+    # Preserve the existing finite initial-paper transaction exactly: only the
+    # reservation, selected and download-started are produced before its exit.
+    with publishing(paper):
+        paper.mkdir(mode=0o700)
+        (paper / "runs").mkdir(mode=0o700)
+        run.mkdir(mode=0o700)
+        for path, value in (
+            (paper / "reservation.json", reservation),
+            (run / "00-selected.json", row["selected"]),
+            (run / "01-download-started.json", reservation),
+        ):
+            _save(path, value)
+        sync(paper / "runs")
+        sync(paper)
+    scope = MultiPDFScope(
+        run, n.safe_path(args.taxonomy_store), selection, prepare_members(selection)
+    )
+    initialize_scope(scope)
+    for member in scope.members:
+        asyncio.run(acquire_member(member, scope))
+    _save(
+        run / "01-download-verified.json",
+        {
+            "binding": reservation,
+            "members": [
+                _load(run / "member-downloads" / (m.attachment_key + ".json"))
+                for m in scope.members
+            ],
+        },
+    )
+    source = {
+        "kind": "multi-pdf",
+        "ref": str(scope.pack.relative_to(paper) / "manifest.json"),
+        "members": [
+            asdict(m)
+            | {
+                "sha256": _load(
+                    run / "member-downloads" / (m.attachment_key + ".json")
+                )["source"]["sha256"]
+            }
+            for m in scope.members
+        ],
+        "sha256": aggregate_source_hash(
+            _load(run / "member-downloads" / (m.attachment_key + ".json"))["source"][
+                "sha256"
+            ]
+            for m in scope.members
+        ),
+        "byte_size": sum(m.byte_size for m in scope.members),
+    }
+    _save(
+        paper / "manifest.json",
+        {
+            "schema_version": "millefeuille-native-multi-source-pack/v1",
+            **reservation,
+            "source": source,
+            "provenance": {
+                "intake_method": "live-zotero-api-multi-pdf",
+                "selection_ref": f"runs/{run_id}/00-selected.json",
+            },
+            "verification": "per-member-fresh-md5-size-and-sha256",
+        },
+    )
+    _save(
+        run / "02-ocr-started.json",
+        {"binding": reservation, "source": source, "model": "mistral-ocr-latest"},
+    )
+    receipts = []
+    remaining = getattr(args, "max_ocr_requests", 64)
+    _need(type(remaining) is int and 1 <= remaining <= 64, "native item OCR budget")
+    with stage(run, "ocr"):
+        for member in scope.members:
+            _need(
+                remaining > 0,
+                "native item OCR request budget exhausted; completed members retained",
+            )
+            receipt = extract_member(member, scope, max_ocr_requests=remaining)
+            remaining -= len(receipt["effects"])
+            _need(remaining >= 0, "native OCR request budget drift")
+            receipts.append(receipt)
+        ocr = join_ocr_members(scope, receipts)
+    _save(
+        run / "03-ocr-completed.json",
+        {
+            "schema": OCR_SCHEMA,
+            "source_hash": ocr["source_hash"],
+            "evidence": _pin(run / "multi-ocr" / "evidence.json"),
+            "members": ocr["members"],
+        },
+    )
+    _save(
+        run / "04-analysis-started.json",
+        {"binding": reservation, "model": "openai/gpt-6-astra", "reasoning": "xhigh"},
+    )
+    with stage(run, "science"):
+        science = analyze_scope(scope)
+    _save(
+        run / "05-analysis-completed.json",
+        {
+            "schema": "millefeuille-native-multi-analysis-completed/v1",
+            "scientific": _pin(run / "analysis" / "multi-scientific.json"),
+            "scientific_sha256": n.digest(science),
+        },
+    )
+    seal_multi_science(run)
+    result = seal(run)
+    return {
+        "item_key": key,
+        "run_dir": str(run),
+        "status": "science-ready-not-final",
+        "science_receipt": {
+            "path": str(run / "05-science-ready-not-final.json"),
+            "sha256": n.sha(_read(run / "05-science-ready-not-final.json")),
+        },
+        "source_kind": "multi",
+        "source_sha256": result["binding"].get("source_sha256", source["sha256"]),
+    }

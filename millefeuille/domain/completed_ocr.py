@@ -24,6 +24,32 @@ def resolve(run, *, record=None):
     No deadline observation, reservation, refund or dispatch occurs here.
     """
     run = n.safe_path(run)
+    if (run / "multi-intake.json").exists():
+        from millefeuille.domain.multi_pdf_intake import (
+            OCR_SCHEMA,
+            load_scope,
+            verify_ocr_join,
+        )
+
+        scope = load_scope(run)
+        evidence = verify_ocr_join(scope)
+        actual = n.load(run / "03-ocr-completed.json") if record is None else record
+        n.require(
+            actual["schema"] == OCR_SCHEMA
+            and actual["source_hash"] == evidence["source_hash"]
+        )
+        n.require(actual["members"] == evidence["members"])
+        n.require(
+            actual["evidence"]["path"] == str(run / "multi-ocr" / "evidence.json")
+        )
+        n.require(
+            actual["evidence"]["sha256"]
+            == n.sha(n.read_bytes(actual["evidence"]["path"], 64 * 1024 * 1024))
+        )
+        return {
+            "fulltext_path": run / "multi-ocr" / "fulltext.md",
+            "evidence_path": run / "multi-ocr" / "evidence.json",
+        }
     from millefeuille.domain.native_readmission_paths import stage_root
 
     work = stage_root(run)
@@ -128,6 +154,15 @@ def resolve(run, *, record=None):
 
 
 def review_paths(run):
+    run = n.safe_path(run)
+    if (run / "multi-intake.json").exists():
+        from millefeuille.domain.multi_pdf_science import review_materials
+
+        return {
+            key: path
+            for key, path in review_materials(run).items()
+            if key not in {"fulltext", "scientific"}
+        }
     paths = resolve(run)
     return {
         "ocr_evidence": paths["evidence_path"],

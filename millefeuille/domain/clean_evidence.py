@@ -17,7 +17,12 @@ from millefeuille.domain.final_durability import publish, reserve
 
 def project(run_dir, *, revision=0):
     run = safe_path(run_dir)
+    if (run / "multi-intake.json").exists():
+        from millefeuille.domain.multi_pdf_science import project as multi_project
+
+        return multi_project(run, revision=revision)
     from millefeuille.domain.native_readmission_paths import analysis_root, stage_path
+
     analysis = analysis_root(run)
     if revision:
         from millefeuille.domain.scientific_revision import science_path

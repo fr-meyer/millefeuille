@@ -40,8 +40,22 @@ def review_native(render_reference, *, store):
 def note_context(render_reference, review_reference, directory):
     value, manifest, selected = verify_exact_pass(render_reference, review_reference)
     payload = journal.checked(value["payload"])
+    multi = manifest.get("source_kind") == "multi"
+    attachments = (
+        [
+            c
+            for c in __import__("json").loads(selected["children_raw_utf8"])
+            if c["data"].get("contentType") == "application/pdf"
+        ]
+        if multi
+        else [selected["attachment"]]
+    )
     entry = {
-        "attachment_key": selected["attachment"]["key"],
+        **(
+            {"attachment_keys": [a["key"] for a in attachments]}
+            if multi
+            else {"attachment_key": selected["attachment"]["key"]}
+        ),
         "note_html_sha256": value["note"]["sha256"],
         "payload_sha256": value["payload"]["sha256"],
         "identity": value["identity"],
@@ -53,7 +67,7 @@ def note_context(render_reference, review_reference, directory):
         "entry": entry,
         "payload": payload,
         "original": journal.checked(value["snapshot"])["parent"],
-        "attachment": selected["attachment"],
+        "attachments": attachments,
         "marker": "Millefeuille writeback identity: " + value["identity"],
         "binding": n.digest(
             {
@@ -68,6 +82,9 @@ def note_context(render_reference, review_reference, directory):
 
 
 def provider_admission(run, store):
+    from millefeuille.domain.multi_pdf_science import require_gpt_route
+
+    require_gpt_route(run)
     from millefeuille.domain.pipeline_guards import check_pause
     from millefeuille.domain.pipeline_resources import admit
 
@@ -117,6 +134,7 @@ async def publish_native(
         verify_review=verify_review,
     )
     n.require(before_note["parent"]["data"] == c["original"]["data"])
+    verify_multi_snapshot(value["manifest"], value["selected"], before_note)
     save(directory / "before-note.json", before_note)
     provider_admission(c["run"], store)
     result = await note_post_native(render_reference, review_reference, directory)
@@ -265,7 +283,9 @@ def correct_native(
         generate,
     )
     from millefeuille.domain.clean_evidence import project
+    from millefeuille.domain.multi_pdf_science import require_gpt_route
 
+    require_gpt_route(run)
     parent = project(run, revision=parent_revision)
     from millefeuille.domain.completed_ocr import review_paths as completed_ocr_paths
     from millefeuille.domain.scientific_revision import science_path
@@ -513,8 +533,13 @@ class NativeTransports:
             generate,
             validate_response,
         )
+        from millefeuille.domain.multi_pdf_science import require_gpt_route
+        from millefeuille.domain.parallel_item_scope import require_current
         from millefeuille.domain.pipeline_receipts import record_generation_failure
 
+        facts = require_current(role="classification")
+        run = n.safe_path(facts["run"])
+        require_gpt_route(run)
         root = self.reserve(request, "classification")
         try:
             response = generate(request, executor_argv=None)
@@ -522,6 +547,7 @@ class NativeTransports:
             record_generation_failure(root / "request.json", error, "category")
             raise
         validate_response(request, response)
+        require_gpt_route(run, request, response)
         n.require("transport_evidence" in response)
         save(root / "response.json", response)
         return response
@@ -785,12 +811,13 @@ async def note_post_native(render_reference, review_reference, directory):
             )
             del metadata
         parent, _ = await reader.request("GET", f"{base}/items/{c['key']}")
-        attachment, _ = await reader.request(
-            "GET", f"{base}/items/{c['entry']['attachment_key']}"
-        )
         item_identity(parent, c["key"], c["library"])
-        item_identity(attachment, c["entry"]["attachment_key"], c["library"])
-        require(attachment["data"] == c["attachment"]["data"])
+        for selected_attachment in c["attachments"]:
+            attachment, _ = await reader.request(
+                "GET", f"{base}/items/{selected_attachment['key']}"
+            )
+            item_identity(attachment, selected_attachment["key"], c["library"])
+            require(attachment["data"] == selected_attachment["data"])
         children = await inventory(reader, base, c["key"])
         matches = [v for v in children if c["marker"] in v["data"].get("note", "")]
         if old:
@@ -957,6 +984,27 @@ def _plain(value):
     return value
 
 
+def verify_multi_snapshot(manifest, selected, snapshot):
+    """Fresh full PDF membership cannot change after explicit multi selection."""
+    if manifest.get("source_kind") != "multi":
+        return
+    import json
+
+    expected = {
+        c["key"]: c["data"]
+        for c in json.loads(selected["children_raw_utf8"])
+        if c["data"].get("itemType") == "attachment"
+        and c["data"].get("contentType") == "application/pdf"
+    }
+    observed = {
+        c["key"]: c["data"]
+        for c in snapshot["children"]
+        if c["data"].get("itemType") == "attachment"
+        and c["data"].get("contentType") == "application/pdf"
+    }
+    n.require(expected == observed)
+
+
 async def render_epoch_native(proposal_ref, destination, *, historical):
     from millefeuille.domain.clean_inventory import build, plan
     from millefeuille.domain.deferred_final import source_pins
@@ -972,6 +1020,7 @@ async def render_epoch_native(proposal_ref, destination, *, historical):
     snapshot = await snapshot_native(
         view["manifest"]["item_key"], str(view["manifest"]["library_id"])
     )
+    verify_multi_snapshot(view["manifest"], view["selected"], snapshot)
     inventory = build(
         historical,
         view["lock"]["registry_snapshot"]["registry_id"],
@@ -1147,6 +1196,9 @@ def verify_exact_pass(render_reference, review_reference):
     n.require(journal.checked(_ref(root / "review-request.json")) == request)
     response = journal.checked(_ref(root / "review-response.json"))
     validate_response(request, response)
+    from millefeuille.domain.multi_pdf_science import require_gpt_route
+
+    require_gpt_route(Path(rendered["run_dir"]), request, response)
     n.require("transport_evidence" in response)
     result = response["output"]
     n.require(
@@ -1179,6 +1231,7 @@ def verify_exact_pass(render_reference, review_reference):
 def review_epoch_transport(run, note_path, payload_path, *, revision=0, store=None):
     from millefeuille.clients.direct_generation import generate
     from millefeuille.domain.independent_review import ScientificUnresolved
+    from millefeuille.domain.multi_pdf_science import require_gpt_route
     from millefeuille.domain.pipeline_receipts import save as save_artifact
     from millefeuille.domain.standalone_writeback import (
         load,
@@ -1188,6 +1241,7 @@ def review_epoch_transport(run, note_path, payload_path, *, revision=0, store=No
         sha,
     )
 
+    require_gpt_route(run)
     dest = note_path.parent
     request, paths, hashes = prepare_epoch_review(
         run, note_path, payload_path, revision=revision
@@ -1242,6 +1296,7 @@ def review_epoch_transport(run, note_path, payload_path, *, revision=0, store=No
                     record_generation_failure(request_path, error, "review")
                 raise
             save_new(response_path, response)
+    require_gpt_route(run, request, response)
     require("transport_evidence" in response)
     result = response["output"]
     require(
@@ -1475,6 +1530,16 @@ class NativeStageDriver:
                     yield
 
         return enter()
+
+    def produce_intake(self, row, args):
+        """Same admitted native worker; explicit multi is a typed intake variant."""
+        if row.get("source_kind") == "multi":
+            from millefeuille.domain.multi_pdf_intake import execute_native_intake
+
+            return execute_native_intake(row, args)
+        from millefeuille.domain.paper_intake import extract_and_analyze
+
+        return extract_and_analyze(args)
 
     def settled(self, row, reference):
         value = journal.verify(reference)
@@ -2214,27 +2279,39 @@ def epoch_retention_local(witness):
         and chain["original_identity"] == reservation
     )
     n.require(witness["run_dir"] == str(run) and witness["binding"] == reservation)
-    n.require(
-        manifest["source"]["ref"] == "source.pdf"
-        and manifest["source"]["sha256"] == science["files"]["source.pdf"]
-    )
-    n.require(manifest["run_id"] == run.name and run.parent.name == "runs")
-    for field in (
-        "library_type",
-        "library_id",
-        "item_key",
-        "attachment_key",
-        "item_version",
-        "attachment_version",
-    ):
-        n.require(manifest[field] == reservation[field])
-    _identity(selected["item"], manifest["item_key"], manifest)
-    _identity(selected["attachment"], manifest["attachment_key"], manifest)
-    n.require(selected["attachment"]["data"]["parentItem"] == manifest["item_key"])
-    n.require(selected["attachment"]["data"]["contentType"] == "application/pdf")
-    n.require(
-        selected["attachment"]["data"]["linkMode"] in {"imported_file", "imported_url"}
-    )
+    multi = manifest.get("source_kind") == "multi"
+    if multi:
+        from millefeuille.domain.multi_pdf_intake import validate_manifest
+
+        checked_manifest, checked_selected, _ = validate_manifest(run)
+        n.require(checked_manifest == manifest and checked_selected == selected)
+        n.require(
+            manifest["source"]["sha256"]
+            == science["binding"].get("source_sha256", manifest["source"]["sha256"])
+        )
+    else:
+        n.require(
+            manifest["source"]["ref"] == "source.pdf"
+            and manifest["source"]["sha256"] == science["files"]["source.pdf"]
+        )
+        n.require(manifest["run_id"] == run.name and run.parent.name == "runs")
+        for field in (
+            "library_type",
+            "library_id",
+            "item_key",
+            "attachment_key",
+            "item_version",
+            "attachment_version",
+        ):
+            n.require(manifest[field] == reservation[field])
+        _identity(selected["item"], manifest["item_key"], manifest)
+        _identity(selected["attachment"], manifest["attachment_key"], manifest)
+        n.require(selected["attachment"]["data"]["parentItem"] == manifest["item_key"])
+        n.require(selected["attachment"]["data"]["contentType"] == "application/pdf")
+        n.require(
+            selected["attachment"]["data"]["linkMode"]
+            in {"imported_file", "imported_url"}
+        )
     observed = journal.verify(witness["readback"])
     n.require(
         chain["readback"] == witness["readback"] and observed["stage"] == "readback"
@@ -2254,6 +2331,10 @@ def epoch_retention_local(witness):
     )  # authentic OCR fulltext SHA is not original PDF SHA
     for reference in chain["refs"]:
         journal.checked(reference)
+    if multi:
+        from millefeuille.domain.multi_pdf_science import retention_binding
+
+        return run, manifest, retention_binding(run, binding_ref, chain)
     binding = {
         "schema": "millefeuille-native-epoch-retention-binding/v1",
         "run_dir": str(run),
