@@ -91,28 +91,33 @@ def evidence(run):
 
 
 def science_evidence(run):
+    from millefeuille.domain.clean_evidence import project
+    from millefeuille.domain.completed_ocr import resolve
     from millefeuille.domain.deferred_final import _checkpoint_entries, _sha
 
-    prior(run)
+    # One authenticated tuple for THIS read, never a cached decision, capability,
+    # caller-supplied grant or cross-call shortcut. Both content readers use the
+    # exact original run already authenticated by the strict retained chain.
+    # Resolving the imported run would recursively call prior() again for each
+    # reader, repeating the same expensive historical closure five times.
+    run = n.safe_path(run)
+    descriptor_ref = _ref(run / NAME)
+    descriptor, oldrun = prior(run)
     paper = run.parent.parent
     binding = n.load(paper / "reservation.json")
     manifest = n.load(paper / "manifest.json")
     n.require(all(manifest[k] == v for k, v in binding.items()))
-    _, oldrun = prior(run)
     n.require(
         manifest["source"] == n.load(oldrun.parent.parent / "manifest.json")["source"]
     )
-    from millefeuille.domain.completed_ocr import resolve
-
-    resolve(run)
-    evidence(run)
+    resolve(oldrun)
+    project(oldrun)
     paths = [
         p
         for p in _checkpoint_entries(run, recursive=True)
         if p.is_file() and p.name != "05-science-ready-not-final.json"
     ]
     paths += [paper / "reservation.json", paper / "manifest.json", paper / "source.pdf"]
-    descriptor, _ = prior(run)
     if descriptor["checkpoint"]["mode"] == "completed-preserved":
         n.require(not (paper / "source.pdf").exists())
     elif (paper / "source.pdf").exists():
@@ -128,6 +133,15 @@ def science_evidence(run):
     files = {str(p.relative_to(paper)): _sha(p) for p in sorted(paths) if p.exists()}
     if descriptor["checkpoint"]["mode"] != "completed-preserved":
         files["source.pdf"] = manifest["source"]["sha256"]
+    # Close the local read without accepting a changed descriptor, selection,
+    # reservation or copied scientific artifact. This reuses no acceptance
+    # state outside this function; the next API call authenticates prior anew.
+    n.require(_ref(run / NAME) == descriptor_ref)
+    n.require(descriptor["reservation"] == _ref(paper / "reservation.json"))
+    n.require(descriptor["selected"] == _ref(run / "00-selected.json"))
+    n.require(binding == n.load(run / "01-download-started.json"))
+    for relative, source in descriptor["copied_artifacts"].items():
+        n.require(files["runs/" + run.name + "/" + relative] == source["sha256"])
     return {"binding": binding, "files": files}
 
 
@@ -276,7 +290,7 @@ def validate_manifest(run, *, require_pdf=True):
     """Typed import identity; no rewrite or relaxation of old manifest schema."""
     from millefeuille.domain.full_scope_selection import explicit_single_bindings
 
-    descriptor, _ = prior(run)
+    descriptor, oldrun = prior(run)
     paper = run.parent.parent
     manifest, selected = (
         n.load(paper / "manifest.json"),
@@ -288,7 +302,6 @@ def validate_manifest(run, *, require_pdf=True):
     explicit_single_bindings(selected, library_id=descriptor["library_id"])
     for role, name in (("item", "item_key"), ("attachment", "attachment_key")):
         n.require(selected[role]["key"] == manifest[name])
-    _, oldrun = prior(run)
     n.require(
         manifest["source"] == n.load(oldrun.parent.parent / "manifest.json")["source"]
     )

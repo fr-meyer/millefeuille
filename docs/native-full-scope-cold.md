@@ -94,3 +94,13 @@ owns installed combined-package and real supported-command proof. The historical
 65WQG4VI extra-revision hold remains unapproved; per-item hold does not authorize
 another revision and does not prevent other items progressing. No full94 success
 is implied while that hold or any real unresolved outcome remains.
+
+Prior-science import content reads authenticate one local `(descriptor, original
+run)` tuple per call. OCR/scientific content readers use that exact original run,
+not the importing run (which would re-enter the same historical closure).
+The descriptor, selected/reservation references, started binding and copied
+scientific hashes are checked again before returning. The tuple never leaves
+that read, is not persisted or cached across calls, and carries no execution or
+admission permission. Every subsequent API call authenticates its prior again.
+Typed manifest validation likewise authenticates its original run once, rather
+than repeating the same prior closure for its source comparison.
