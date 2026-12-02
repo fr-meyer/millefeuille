@@ -612,6 +612,15 @@ def execute_locked(args, library, owner, roots, root_owner_fd):
     bounds = selection_bounds(scope, library, args.max_items)
     refs, terminals = prior_inputs(scope, getattr(args, "prior_results", ()))
     cold = None
+    automatic_continuation = False
+    if args.live and getattr(args, "continue_invocation", None) is None:
+        from millefeuille.domain.native_campaign_checkpoint import locate
+
+        existing = locate(args.output_dir, root_owner_fd=root_owner_fd)
+        if existing is not None:
+            args = copy.copy(args)
+            args.continue_invocation = existing
+            automatic_continuation = True
     if getattr(args, "continue_invocation", None) is not None:
         from millefeuille.domain.native_campaign_checkpoint import observe
 
@@ -689,6 +698,7 @@ def execute_locked(args, library, owner, roots, root_owner_fd):
                 "counts": snapshot["counts"],
                 "prior_provenance": campaign.prior_payload(),
                 "historical_publication_is_new_epoch_success": False,
+                "automatic_same_command_continuation": automatic_continuation,
             }
             return result
         finally:

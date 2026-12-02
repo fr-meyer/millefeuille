@@ -224,6 +224,40 @@ def verify_seal(seal, value):
     return value
 
 
+def locate(root, *, root_owner_fd):
+    """Same supported argv resumes its sole owned campaign, never fresh-replays.
+
+    Discovery selects no scientific checkpoint. observe() still authenticates
+    the native drained tip, every custody/source pin and the departed actor.
+    Ambiguous/orphan/foreign namespaces fail before any paper/provider action.
+    """
+    import os
+
+    from millefeuille.domain.ordinary_batch import native_root_lock_identity
+
+    root = n.safe_path(root)
+    native_root_lock_identity(root_owner_fd, root)
+    namespace = root / "ordinary-invocations"
+    if not os.path.lexists(namespace):
+        return None
+    n.require(namespace.is_dir() and not namespace.is_symlink())
+    with os.scandir(namespace) as entries:
+        candidates = []
+        for entry in entries:
+            n.require(len(candidates) < 128)
+            n.require(entry.is_dir(follow_symlinks=False))
+            candidates.append(Path(entry.path))
+    n.require(len(candidates) <= 1)
+    if not candidates:
+        return None
+    invocation = candidates[0]
+    n.require(re.fullmatch("[0-9a-f]{32}", invocation.name) is not None)
+    intent = n.load(invocation / "intent.json")
+    n.require(intent.get("selection_mode") == "explicit-scope")
+    n.require(intent["output_dir"] == str(root))
+    return invocation
+
+
 def observe(invocation, *, root_owner_fd):
     """Cold authenticated read. No credentials, PAUSE release or producer mint."""
     from millefeuille.domain import parallel_stage_receipts as j

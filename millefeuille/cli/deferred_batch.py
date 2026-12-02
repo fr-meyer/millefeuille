@@ -920,7 +920,8 @@ def coordinate(
         n.require(type(wave_size) is int and wave_size > 0)
         n.require(type(review_workers) is int and 0 < review_workers <= workers)
         n.require(
-            set(staged) - {"credential_boundary", "credential_cut_due"}
+            set(staged)
+            - {"credential_boundary", "credential_cut_due", "journal_offsets"}
             == {
                 "seed",
                 "verify",

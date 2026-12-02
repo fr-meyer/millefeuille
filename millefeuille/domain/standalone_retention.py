@@ -202,10 +202,17 @@ def source_identity(binding, path):
         descriptors = {d["path"]: d for d in binding["source_descriptors"]}
         require(str(path) in descriptors)
         source = descriptors[str(path)]
+        # A derived OCR PDF has its own SHA256/size, not the attachment's MD5.
+        # original_md5 remains Zotero provenance, never a false content hash
+        # for losslessly transformed bytes. Original/cloud MD5 is still checked.
+        derived = (
+            binding.get("source_kind") == "known-partial-source"
+            and source["role"] == "derived-ocr-input"
+        )
         return {
             "sha256": source["sha256"],
             "byte_size": source["byte_size"],
-            "md5": source["original_md5"],
+            "md5": None if derived else source["original_md5"],
         }
     return {
         "sha256": binding["source"]["sha256"],

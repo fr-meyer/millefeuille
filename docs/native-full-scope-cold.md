@@ -1,9 +1,12 @@
 # Native explicit-campaign cold continuation
 
 The supported `millefeuille process --scope-manifest S ...` command remains the
-single C4 runtime. Resume the same NEW campaign with the same arguments plus
-`--continue-invocation <its ordinary-invocations directory>`. Do not issue the
-fresh argv again after effects. No assistant checkpoint decision, launcher,
+single C4 runtime. Reissuing the identical command automatically locates its
+sole owned NEW campaign and authenticates the native cold tip. It NEVER interprets
+an existing campaign as fresh science. The explicit selector
+`--continue-invocation <its ordinary-invocations directory>` is also supported.
+Ambiguous, orphan or foreign invocation namespaces refuse before paper effects.
+No assistant checkpoint decision, launcher,
 credential-refresh process, additional worker pool or external monitor is a
 runtime dependency.
 
@@ -60,7 +63,21 @@ runs one new transformed OCR and normal OAuth science. Shared readers consume
 its typed manifest/OCR/page-map evidence. Publication uses ONLY the existing-note
 native CAS, never note POST. Complete native retirement covers all three actual
 PDFs with their own hashes/sizes: original, derived OCR input, retained derived
-OCR copy. No two-original-PDF assumption applies to this typed source.
+OCR copy. The original attachment MD5 is provenance, not a false checksum for
+the different derived bytes, whose own SHA256/size are checked. No two-original-PDF
+assumption applies to this typed source.
+
+## Invocation metadata is not paper admission
+
+Initial credential epochs, drained campaign checkpoints and prior-current-outcome
+GET receipts use a separate finite invocation-metadata grammar in the existing
+opaque native two-phase writer. An admitted recipe key is a custody anchor only.
+These writes may precede actual paper entry or follow retirement, but cannot add
+an admitted key, create a paper, enter a stage, issue an item capability, release
+a hold or authorize a provider/writeback effect. The ordinary full custody and
+stop checks run unchanged. Prior outcomes remain passive and do not masquerade
+as current science. Their JSON payload and native completed-transaction seal
+are both included in the closed-world checkpoint.
 
 ## Performance and evidence limits
 

@@ -11,13 +11,11 @@ from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.postrun_reuse import _ref
 
 
-def _book(campaign, accepted, key):
+def _book(library, baseline_ref, accepted, key):
     from millefeuille.domain.clean_retention import verify_witness
     from millefeuille.domain.ordinary_retained import pin
     from millefeuille.domain.parallel_stage_receipts import checked
 
-    facts = campaign.prior["terminal_recovery"]["facts"]
-    baseline_ref = facts["original_baseline_full"]
     pin(baseline_ref)
     baseline = checked({k: baseline_ref[k] for k in ("path", "sha256")})
     reader = baseline["book_reader"]
@@ -26,10 +24,7 @@ def _book(campaign, accepted, key):
     )
     terminal = checked(reader["completion"])
     n.require(accepted["nativeTerminalSha256"] == reader["completion"]["sha256"])
-    n.require(
-        terminal["item_key"] == key
-        and terminal["library_id"] == campaign.scope["input"]["library_id"]
-    )
+    n.require(terminal["item_key"] == key and terminal["library_id"] == library)
     run = n.safe_path(terminal["run_dir"])
     witness = checked(reader["witness"])["successor_witness"]
     verify_witness(run, witness, completed_reader_pins=reader)
@@ -46,16 +41,39 @@ def _book(campaign, accepted, key):
 
 def qualify(campaign, key, roots):
     """Validate genuine local success and its current catalog meaning, readonly."""
-    from millefeuille.domain.clean_final import directory, prepare, verify
-    from millefeuille.domain.clean_taxonomy import current
     from millefeuille.domain.parallel_stage_receipts import checked
 
     values = [(r, checked(r)) for r in campaign.refs]
     matches = [(r, v) for r, v in values if v.get("itemKey", v.get("parentKey")) == key]
     n.require(len(matches) == 1)
     accepted_ref, accepted = matches[0]
+    baseline = (
+        campaign.prior.get("terminal_recovery", {})
+        .get("facts", {})
+        .get("original_baseline_full")
+    )
+    return read_historical_publication(
+        accepted_ref,
+        key,
+        roots,
+        taxonomy_store=campaign.original_args.taxonomy_store,
+        library=campaign.scope["input"]["library_id"],
+        baseline_ref=baseline,
+    )
+
+
+def read_historical_publication(
+    accepted_ref, key, roots, *, taxonomy_store, library, baseline_ref=None
+):
+    """Pure genuine graph reader; arguments/JSON never grant effects or actors."""
+    from millefeuille.domain.clean_final import directory, prepare, verify
+    from millefeuille.domain.clean_taxonomy import current
+    from millefeuille.domain.parallel_stage_receipts import checked
+
+    accepted = checked(accepted_ref)
+    n.require(accepted.get("itemKey", accepted.get("parentKey")) == key)
     if accepted.get("state") == "BOOK_FULL_CYCLE_INDEPENDENT_LIVE_READBACK_PASS":
-        run, chain = _book(campaign, accepted, key)
+        run, chain = _book(library, baseline_ref, accepted, key)
     else:
         from millefeuille.domain.deferred_final import publication_chain
 
@@ -63,10 +81,7 @@ def qualify(campaign, key, roots):
             accepted["status"]
             == "REAL_SINGLE_ITEM_NORMAL_CLI_ACCEPTED_WITH_INDEPENDENT_REMOTE_READBACK"
         )
-        papers = [
-            Path(root) / ("user-" + campaign.scope["input"]["library_id"] + "-" + key)
-            for root in roots
-        ]
+        papers = [Path(root) / ("user-" + library + "-" + key) for root in roots]
         papers = [p for p in papers if p.exists()]
         n.require(len(papers) == 1)
         runs = list((papers[0] / "runs").iterdir())
@@ -76,13 +91,13 @@ def qualify(campaign, key, roots):
             run,
             n.load(papers[0] / "reservation.json"),
             max_revision_rounds=1,
-            require_admissions=True,
+            require_admissions=False,
         )
         n.require(chain["note_key"] == accepted["noteKey"])
     revision = chain["revision"]
-    context = prepare(run, campaign.original_args.taxonomy_store, revision=revision)
+    context = prepare(run, taxonomy_store, revision=revision)
     final = verify(context)
-    registry = current(campaign.original_args.taxonomy_store)
+    registry = current(taxonomy_store)
     locked = n.load(directory(run, revision) / "taxonomy-lock.json")[
         "registry_snapshot"
     ]
@@ -111,13 +126,16 @@ def qualify(campaign, key, roots):
         "current_definition": chosen,
         "historical_chain": chain,
         "historical_success_validated": True,
+        "historical_admission_contract": "accepted-native-standalone-legacy",
+        "new_campaign_admissions_verified": False,
         "current_final_epoch_complete": False,
         "execution_authority": False,
     }
 
 
-async def reconcile(campaign, directory, roots, *, admit, sequence):
+async def reconcile(campaign, directory, roots, *, admit, sequence, producer):
     """Independent current GETs only, inside the supported product command."""
+    from millefeuille.domain import parallel_stage_receipts as j
     from millefeuille.domain.clean_writeback import fresh_snapshot, validate
     from millefeuille.domain.pipeline_receipts import save
 
@@ -152,6 +170,14 @@ async def reconcile(campaign, directory, roots, *, admit, sequence):
             )
             value = {
                 "schema": "millefeuille-prior-current-outcome/v1",
+                "sequence": sequence,
+                "guard": producer.guard,
+                "recipe": producer.recipe,
+                "actor": producer.actor,
+                # A passive paper is never added to effect-admitted recipe keys.
+                # Its finite invocation metadata is custodied by a native anchor,
+                # exactly as the campaign checkpoint, with item identity separate.
+                "metadata_anchor": j.checked(producer.recipe)["admitted_keys"][0],
                 "item_key": key,
                 "status": "historical-publication-current-outcome-verified",
                 "accepted": historical["accepted"],
@@ -169,12 +195,30 @@ async def reconcile(campaign, directory, roots, *, admit, sequence):
                 "selection": campaign.selection_ref,
                 "execution_authority": False,
             }
-            save(path, value)
+            n.require(
+                producer.value["config"]["invocation_intent"] == campaign.intent_ref
+            )
+            with j._metadata_transaction(
+                producer, "claim", value["metadata_anchor"], {path: value}
+            ) as authority:
+                save(path, value)
+            seal = {
+                "schema": "millefeuille-prior-current-outcome-commit/v1",
+                "outcome": _ref(path),
+                "sequence": sequence,
+                "actor": producer.actor,
+                "native_commit": j.native_metadata_commit_receipt(authority),
+            }
+            sealpath = path.with_suffix(".commit.json")
+            with j._metadata_transaction(
+                producer, "claim", value["metadata_anchor"], {sealpath: seal}
+            ):
+                save(sealpath, seal)
             results[key] = {
                 "item_key": key,
                 "status": value["status"],
                 "outcome": "HISTORICAL_ACCEPTED_CURRENT_OUTCOME_VERIFIED",
-                "current_outcome_receipt": _ref(path),
+                "current_outcome_receipt": _ref(sealpath),
                 "historical_success_validated": True,
                 "independent_current_readback": True,
                 "current_final_epoch_complete": False,
@@ -199,8 +243,11 @@ def verify_current_outcome(reference):
     from millefeuille.domain.native_full_scope_campaign import _CAMPAIGNS
     from millefeuille.domain.parallel_stage_receipts import checked
 
-    value = checked(reference)
-    n.require(value["schema"] == "millefeuille-prior-current-outcome/v1")
+    seal = checked(reference)
+    value = verify_commit(seal)
+    n.require(
+        Path(reference["path"]) == outcome_path(value).with_suffix(".commit.json")
+    )
     campaign = _CAMPAIGNS.get(value["intent"]["path"])
     n.require(campaign is not None and campaign.intent_ref == value["intent"])
     n.require(campaign.selection_ref == value["selection"])
@@ -227,3 +274,85 @@ def verify_current_outcome(reference):
     )
     n.require(value["provider_calls"] == value["writeback_calls"] == 0)
     return value
+
+
+def outcome_path(value):
+    from millefeuille.domain.parallel_stage_receipts import checked
+
+    n.require(type(value["sequence"]) is int and 0 <= value["sequence"] < 1000000)
+    guard = checked(value["guard"])
+    return (
+        Path(guard["config"]["output_dir"])
+        / "ordinary-invocations"
+        / Path(value["intent"]["path"]).parent.name
+        / (
+            "prior-current-outcome-"
+            + str(value["sequence"]).zfill(6)
+            + "-"
+            + value["item_key"]
+            + ".json"
+        )
+    )
+
+
+def verify_commit(seal):
+    import re
+
+    from millefeuille.domain.parallel_stage_receipts import checked
+
+    n.require(seal["schema"] == "millefeuille-prior-current-outcome-commit/v1")
+    value = checked(seal["outcome"])
+    n.require(value["schema"] == "millefeuille-prior-current-outcome/v1")
+    n.require(seal["sequence"] == value["sequence"] and seal["actor"] == value["actor"])
+    n.require(seal["outcome"] == _ref(outcome_path(value)))
+    commit = seal["native_commit"]
+    n.require(commit["schema"] == "millefeuille-native-metadata-commit/v1")
+    facts = commit["facts"]
+    n.require(facts["schema"] == "millefeuille-native-metadata-transaction/v1")
+    n.require(facts["kind"] == "claim" and facts["allowed_roles"] == [])
+    n.require(facts["producer_authenticated"] and facts["metadata_only"])
+    n.require(re.fullmatch("[0-9a-f]{64}", facts["transaction_id"]) is not None)
+    for field in ("guard", "intent", "selection"):
+        n.require(facts[field] == value[field])
+    recipe = checked(value["recipe"])
+    n.require(facts["recipe_ref"] == value["recipe"])
+    n.require(facts["current_invocation"] == recipe["current_invocation"])
+    n.require(facts["source_pins"] == recipe["execution_source_pins"])
+    n.require(
+        facts["item_key"] == value["metadata_anchor"] == recipe["admitted_keys"][0]
+        and commit["actor"] == value["actor"]
+    )
+    n.require(commit["subject"] == {"stage_root": facts["stage_root"]})
+    path = seal["outcome"]["path"]
+    n.require(facts["new_paths"] == [{"path": path, "kind": "json"}])
+    n.require(
+        commit["outputs"]
+        == [{"path": path, "kind": "json", "sha256": seal["outcome"]["sha256"]}]
+    )
+    n.require(commit["records_sha256"] == n.digest({path: value}))
+    return value
+
+
+def payload_path(producer, kind, key, path, payload):
+    from millefeuille.domain.parallel_stage_receipts import checked
+
+    n.require(kind == "claim")
+    value = (
+        verify_commit(payload) if payload["schema"].endswith("-commit/v1") else payload
+    )
+    n.require(value["schema"] == "millefeuille-prior-current-outcome/v1")
+    n.require(
+        key == value["metadata_anchor"] == checked(producer.recipe)["admitted_keys"][0]
+    )
+    n.require(value["item_key"] in checked(value["intent"])["keys"])
+    n.require(
+        producer.value["campaign_prior"]["dispositions"][value["item_key"]]["kind"]
+        == "prior-publication-needs-native-readback"
+    )
+    n.require(value["guard"] == producer.guard and value["recipe"] == producer.recipe)
+    n.require(value["actor"] == producer.actor)
+    n.require(value["intent"] == producer.value["config"]["invocation_intent"])
+    target = outcome_path(value)
+    if payload["schema"].endswith("-commit/v1"):
+        target = target.with_suffix(".commit.json")
+    n.require(Path(path) == target)

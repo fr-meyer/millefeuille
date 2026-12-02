@@ -3388,11 +3388,15 @@ def _metadata_caller(frame):
         emit as campaign_checkpoint,
     )
     from millefeuille.domain.native_credential_epochs import NativeCredentialEpochs
+    from millefeuille.domain.native_prior_publication import (
+        reconcile as prior_reconcile,
+    )
     from millefeuille.domain.parallel_native_coordinator import NativeCoordinator
     from millefeuille.domain.parallel_native_stages import NativeStageDriver
 
     functions = (
         campaign_checkpoint,
+        prior_reconcile,
         bind,
         claim_stage,
         claim_intake,
@@ -3418,6 +3422,14 @@ def _metadata_payload_path(producer, kind, key, subject, path, payload):
     schema = payload.get("schema") if type(payload) is dict else None
     target = None
     if schema in {
+        "millefeuille-prior-current-outcome/v1",
+        "millefeuille-prior-current-outcome-commit/v1",
+    }:
+        from millefeuille.domain.native_prior_publication import payload_path
+
+        payload_path(producer, kind, key, path, payload)
+        target = Path(path)
+    elif schema in {
         "millefeuille-native-campaign-checkpoint/v1",
         "millefeuille-native-campaign-checkpoint-commit/v1",
     }:
@@ -3701,6 +3713,21 @@ def _metadata_transaction(producer, kind, key, records, *, subject=None):
     config = value["config"]
     paper = Path(config["output_dir"]) / ("user-" + config["library_id"] + "-" + key)
     run = root = None
+    invocation_control = len(records) == 1 and all(
+        type(v) is dict
+        and v.get("schema")
+        in {
+            "millefeuille-native-credential-epoch/v2",
+            "millefeuille-native-credential-epoch-commit/v1",
+            "millefeuille-native-campaign-checkpoint/v1",
+            "millefeuille-native-campaign-checkpoint-commit/v1",
+            "millefeuille-prior-current-outcome/v1",
+            "millefeuille-prior-current-outcome-commit/v1",
+        }
+        for v in records.values()
+    )
+    if invocation_control:
+        n.require(not subject)
     if subject.get("binding") is not None:
         binding = verify_binding(subject["binding"])
         n.require(binding["item_key"] == key)
@@ -3753,7 +3780,11 @@ def _metadata_transaction(producer, kind, key, records, *, subject=None):
         )
         run = Path(entry["old_run"])
         root = run / "document-readmissions" / identity
-    if run is None and (producer.guard["path"], key) in _PDF_READMISSIONS:
+    if (
+        not invocation_control
+        and run is None
+        and (producer.guard["path"], key) in _PDF_READMISSIONS
+    ):
         applied = _PDF_READMISSIONS[(producer.guard["path"], key)]
         n.require(
             verify_pdf_readmission_adjudication(
@@ -3788,9 +3819,33 @@ def _metadata_transaction(producer, kind, key, records, *, subject=None):
         "stage_root": str(root) if root else None,
         "source_pins": checked(producer.recipe)["execution_source_pins"],
     }
+    control_schemas = {
+        "millefeuille-native-credential-epoch/v2": "credential-epoch",
+        "millefeuille-native-credential-epoch-commit/v1": "credential-epoch",
+        "millefeuille-native-campaign-checkpoint/v1": "campaign-checkpoint",
+        "millefeuille-native-campaign-checkpoint-commit/v1": "campaign-checkpoint",
+        "millefeuille-prior-current-outcome/v1": "prior-current-outcome",
+        "millefeuille-prior-current-outcome-commit/v1": "prior-current-outcome",
+    }
+    controls = {
+        control_schemas.get(v.get("schema"))
+        for v in records.values()
+        if type(v) is dict
+    }
+    if len(records) == 1 and len(controls) == 1 and None not in controls:
+        # Dedicated fixed callers and _metadata_payload_path already authenticated
+        # the literal schema/path. Invocation metadata never enters a paper,
+        # becomes a stage capability, or changes effect-admitted recipe keys.
+        n.require(kind == "claim" and run is None and root is None)
+        n.require(key == checked(producer.recipe)["admitted_keys"][0])
+        facts["invocation_metadata"] = controls.pop()
     if subject.get("completed_checkpoint") is not None:
         facts["completed_checkpoint"] = subject["completed_checkpoint"]
-    admission = _PDF_READMISSIONS.get((producer.guard["path"], key))
+    admission = (
+        None
+        if invocation_control
+        else _PDF_READMISSIONS.get((producer.guard["path"], key))
+    )
     if admission is not None:
         n.require(
             verify_pdf_readmission_adjudication(

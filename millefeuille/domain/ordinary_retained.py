@@ -2506,6 +2506,46 @@ def _publishing_suffix(value, custody, entered, key, path):
         raise
 
 
+def _invocation_metadata(value, key, facts):
+    """Denial-only finite control namespace, no item/effect admission or entry."""
+    control = facts.get("invocation_metadata")
+    if control is None:
+        return False
+    n.require(
+        control in {"credential-epoch", "campaign-checkpoint", "prior-current-outcome"}
+    )
+    n.require(facts["kind"] == "claim" and facts["run"] is facts["stage_root"] is None)
+    recipe = n.load(_fixed_reference(facts["recipe_ref"])["path"])
+    n.require(key == recipe["admitted_keys"][0])
+    n.require(recipe["original_intent"] == facts["intent"])
+    n.require(recipe["selection"] == facts["selection"])
+    n.require(recipe["current_invocation"] == facts["current_invocation"])
+    n.require(recipe["execution_source_pins"] == facts["source_pins"])
+    n.require(len(facts["new_paths"]) == 1)
+    entry = facts["new_paths"][0]
+    n.require(set(entry) == {"path", "kind"} and entry["kind"] == "json")
+    path = n.safe_path(entry["path"])
+    if control == "prior-current-outcome":
+        n.require(value["config"].get("selection_mode") == "explicit-scope")
+        n.require(path.parent == Path(value["events"]).parent)
+        match = re.fullmatch(
+            r"prior-current-outcome-\d{6}-([A-Z0-9]{8})(?:\.commit)?\.json", path.name
+        )
+        n.require(match is not None)
+        n.require(
+            value["campaign_prior"]["dispositions"][match[1]]["kind"]
+            == "prior-publication-needs-native-readback"
+        )
+    else:
+        if control == "campaign-checkpoint":
+            n.require(value["config"].get("selection_mode") == "explicit-scope")
+        n.require(path.parent == Path(value["events"]))
+        n.require(
+            re.fullmatch(control + r"-\d{6}(?:\.commit)?\.json", path.name) is not None
+        )
+    return True
+
+
 def _metadata_facts(value, custody, entered, key, facts):
     from millefeuille.domain.deferred_final import source_pins
 
@@ -2516,8 +2556,11 @@ def _metadata_facts(value, custody, entered, key, facts):
     n.require(
         facts["producer_authenticated"] is True and facts["metadata_only"] is True
     )
+    invocation_metadata = _invocation_metadata(value, key, facts)
     n.require(
-        facts["allowed_roles"] == [] and key == facts["item_key"] and key in entered
+        facts["allowed_roles"] == []
+        and key == facts["item_key"]
+        and (key in entered or invocation_metadata)
     )
     n.require(facts["kind"] in {"bind", "seed", "claim", "epoch-task", "admission"})
     n.require(re.fullmatch("[0-9a-f]{64}", facts["transaction_id"]) is not None)
@@ -2544,7 +2587,7 @@ def _metadata_facts(value, custody, entered, key, facts):
     n.require(set(n.load(facts["intent"]["path"])["keys"]) == set(keys))
     paper = Path(config["output_dir"]) / ("user-" + config["library_id"] + "-" + key)
     n.require(facts["paper"] == str(paper))
-    applied = custody.readmissions.get(key)
+    applied = None if invocation_metadata else custody.readmissions.get(key)
     if applied is not None:
         # Registry entry is installed only by genuine native adjudication, not
         # by a caller-supplied admission_reference or a writable proof flag.
@@ -2658,7 +2701,7 @@ def _metadata_facts(value, custody, entered, key, facts):
             and spec["kind"] == "json"
             and path == events.parent / "native-pdf-admission-open.json"
         )
-        n.require(event or in_root or parent or barrier)
+        n.require(event or in_root or parent or barrier or invocation_metadata)
         if spec["kind"] == "json":
             n.require(path.suffix == ".json")
         elif spec["kind"] == "lock":
@@ -2713,7 +2756,8 @@ def native_metadata_transaction(value, custody, entered, key, authority):
     validate(value, custody, key, entered)
     adopted = value.get("reservation_continuations", {}).get(key, {})
     checkpoint = adopted.get("final_checkpoint")
-    if key in custody.retired:
+    invocation_metadata = _invocation_metadata(value, key, before)
+    if key in custody.retired and not invocation_metadata:
         from millefeuille.domain.ordinary_mixed_resume import (
             verify_completed_checkpoint,
         )
@@ -2725,7 +2769,7 @@ def native_metadata_transaction(value, custody, entered, key, authority):
         # Verify canonical historical completion BEFORE first suffix writes.
         if key not in custody.completed_anchors:
             verify_completed_checkpoint(checkpoint)
-    if key in custody.frozen:
+    if key in custody.frozen and not invocation_metadata:
         old = adopted["passive_checkpoint"]["item"]
         n.require(
             old["status"] == "ineligible-before-provider"
@@ -2756,7 +2800,7 @@ def native_metadata_transaction(value, custody, entered, key, authority):
         n.require(not reserved.intersection(p["path"] for p in before["new_paths"]))
         custody.metadata_used.add(before["transaction_id"])
         custody.metadata_pending[key] = {"facts": before}
-        if key in custody.retired:
+        if key in custody.retired and not invocation_metadata:
             custody.completed_anchors[key] = copy.deepcopy(checkpoint)
         if before["kind"] == "admission":
             custody.admission_bootstraps[key] = copy.deepcopy(before)

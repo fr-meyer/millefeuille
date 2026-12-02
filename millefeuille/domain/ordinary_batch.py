@@ -1529,6 +1529,9 @@ def execute_selected(
                 staged["credential_boundary"] = epochs.boundary
                 staged["credential_cut_due"] = epochs.due
                 native_progress("startup", "completed", stage="coordinator")
+                # Establish the actual current transport epoch before either
+                # independent prior GETs or the first C4 intake admission.
+                epochs.boundary()
                 prior_outcomes = {}
                 if campaign is not None:
                     from millefeuille.domain.native_prior_publication import reconcile
@@ -1542,6 +1545,7 @@ def execute_selected(
                             sequence=0
                             if cold is None
                             else cold["value"]["sequence"] + 1,
+                            producer=producer,
                         )
                     )
                 items = coordinate(
