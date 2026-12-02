@@ -29,12 +29,22 @@ symlinks/hardlinks, with no access-time updates and descriptor/path identity che
   ALWAYS labelled `retained-read`, never `native-read`, even if the caller says
   otherwise. Missing/invalid parents remain item-local `skipped` entries; every
   explicit parent appears exactly once in candidates plus skipped.
+- `explicit_single_bindings(selected, *, library_id) -> dict`: genuine parent,
+  complete child-page transcript, sole PDF, ownership/version/enclosure size and
+  MD5 checks equivalent to the ordinary binder, **without its queue-tag rule**.
+  Distinct `selection_mode=explicit-scope`, `source_kind=single`; no `tag` key.
+  `tag_selection.ordinary_bindings` is untouched and must not be used for these
+  rows. No fake tag is inserted into genuine parent metadata.
 - `ordinary_single_row(parent, children, attachment, *, library_id, selected,
-  tag=None) -> dict`: authentic parent/raw bytes and complete native child page
-  transcript required. Calls unchanged `tag_selection.ordinary_bindings`.
-  Uses an actual existing parent tag, never inserts one. Returns the ordinary
-  argument/identity/selected row with `kind=single-pdf`. A tagless singleton is
-  unqualified until native caller support is extended, not silently fabricated.
+  tag=None) -> dict`: compatibility-named constructor using the new tag-free
+  binder, returning argument/identity/selected fields with `kind=single-pdf`.
+  `tag` must be None. It does not invoke or weaken the ordinary tag selector.
+- `bindings_for_row(row, library_id) -> dict`: public runtime/intent binding
+  dispatch. Revalidates typed row/proofs. Single returns the fields above plus
+  item/attachment, expected versions, enclosure size/MD5, source SHA256=None,
+  library_type=user and max_items=1. Multi returns item/current parent version,
+  member identities and reading groups, never a fabricated singular attachment
+  or PDF hash. Historical-only multi rows are refused. Neither branch has `tag`.
 - `multi_source_row(parent, children, members, groups, *, library_id,
   selected=None) -> dict`: preserves the complete actual child set, all PDFs,
   per-member MD5/version/size and every reading group. With genuine `selected`
@@ -49,9 +59,16 @@ symlinks/hardlinks, with no access-time updates and descriptor/path identity che
   mutated singleton or relabelled multi row does not qualify it.
 
 Snapshot schema is **`millefeuille-explicit-selection/v1`**, not tag selection.
-It carries the actual committed scope, `observation`, `candidates`, `skipped`,
-`complete`, `retained_scope`, `selection_sha256`, `provider_calls=write_calls=0`
-and `execution_authority=none`. Do not pass it to a tag-schema verifier or claim
+It carries `selection_mode=explicit-scope`, the committed scope, `observation`,
+`candidates`, `skipped`, `counts`, `prior_accounting`, `complete`, `retained_scope`,
+`selection_sha256`, `provider_calls=write_calls=0` and `execution_authority=none`.
+`complete` means every explicit source qualified, not simply that keys were
+listed. All keys are accounted even when complete=False; keep item-local failures
+separate from usable candidates. Counts include matched/observed_matching,
+query_total=None (no tag query), selected/skipped/unprocessed, selected single/
+multi source counts, full-scope PDF and reading-group totals. Prior accounting
+carries the unchanged preserve-policy claims, input reference count, and zero
+qualified outcomes pending separate native prior adoption. Do not pass it to a tag-schema verifier or claim
 that an original85 continuation selected94. Parent must freeze a NEW campaign
 intent, recheck fresh native identities and bind positively verified prior
 provenance before admission. Historical selection validates historical
@@ -140,9 +157,18 @@ need source review, rather than silently rerunning.
 
 ## Parent-owned wiring (not changed here)
 
-1. Add a mutually exclusive explicit scope option to ordinary bulk CLI selection.
-2. Call this loader/refresher and validator instead of tag selection for that
-   option only. Keep the same native coordinator, bounded pool and transports.
+1. Parent CLI supplies `args.scope_manifest: Path`, `args.prior_results:
+   list[Path]`, and `args.tag=None`. Reject --tag, --exclude-tag, explicit legacy
+   item/attachment selectors and --continue-invocation with scope mode. This is
+   a NEW campaign with prior proof, never membership expansion of an old85 run.
+2. `scope=load_scope_manifest(args.scope_manifest)`;
+   `snapshot=await refresh_explicit_scope(scope, retained, library_id_string)`;
+   `validate_explicit_selection(snapshot)`;
+   `bindings_for_row(row, library_id_string)` for runtime_config and intents.
+   The refresher is ASYNC; a supplied retained-reader is a qualification-only
+   helper and cannot pretend to be native fresh discovery. Do not pass a tag,
+   or route a singleton back through ordinary_bindings. Keep the same native
+   coordinator, bounded pool and transports.
 3. Bind the existing complete retained-root census and native terminal-author
    adapter. Call `inspect_prior_outcomes`, then `verify_prior_adoption` at admission.
 4. Dispatch single rows to existing native paths; multi rows need the separately

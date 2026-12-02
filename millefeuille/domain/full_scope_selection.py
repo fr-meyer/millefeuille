@@ -260,25 +260,63 @@ def _proof(parent, children, selected, library_id):
     require(json.loads(selected["children_raw_utf8"]) == children, "Child proof drift")
 
 
+def explicit_single_bindings(selected, *, library_id):
+    """Exact singleton identity, without claiming selection came from a tag."""
+    from types import SimpleNamespace
+
+    from millefeuille.domain.paper_intake import _selected_pdf_identity
+    from millefeuille.domain.tag_selection import validate_record
+
+    parent, attachment = selected["item"], selected["attachment"]
+    children = json.loads(selected["children_raw_utf8"])
+    _records(parent, children, library_id)
+    _proof(parent, children, selected, library_id)
+    validate_record(attachment, library_id)
+    data = attachment["data"]
+    require(
+        data.get("itemType") == "attachment"
+        and data.get("contentType") == "application/pdf"
+        and data.get("linkMode") in ("imported_file", "imported_url"),
+        "Stored PDF attachment required",
+    )
+    pdfs = [
+        c
+        for c in children
+        if c["data"].get("itemType") == "attachment"
+        and c["data"].get("contentType") == "application/pdf"
+    ]
+    require(
+        len(pdfs) == 1
+        and pdfs[0]["key"] == attachment["key"]
+        and pdfs[0]["data"] == data,
+        "Ambiguous explicit singleton PDF selection",
+    )
+    pdf = _selected_pdf_identity(selected, SimpleNamespace())
+    return {
+        "selection_mode": "explicit-scope",
+        "source_kind": "single",
+        "item_key": parent["key"],
+        "attachment_key": attachment["key"],
+        "expected_attachment_key": attachment["key"],
+        "expected_item_version": parent["version"],
+        "expected_attachment_version": attachment["version"],
+        "expected_pdf_size": pdf["byte_size"],
+        "expected_pdf_md5": pdf["md5"],
+        "expected_source_sha256": None,
+        "library_type": "user",
+        "max_items": 1,
+    }
+
+
 def ordinary_single_row(
     parent, children, attachment, *, library_id, selected, tag=None
 ):
-    """Use the unchanged singleton binding validator and the REAL parent tags."""
-    from millefeuille.domain.tag_selection import ordinary_bindings
-
+    """Compatibility constructor for a tag-free typed explicit singleton row."""
+    require(tag is None, "Explicit selection cannot supply an input tag")
     _records(parent, children, library_id)
     _proof(parent, children, selected, library_id)
-    tags = sorted(
-        t["tag"]
-        for t in parent["data"].get("tags", [])
-        if type(t) is dict and type(t.get("tag")) is str and t["tag"]
-    )
-    require(
-        tags, "Singleton requires an existing native input tag; do not fabricate one"
-    )
-    chosen = tags[0] if tag is None else tag
     frozen = {**copy.deepcopy(selected), "attachment": copy.deepcopy(attachment)}
-    binding = ordinary_bindings(frozen, tag=chosen, library_id=library_id)
+    binding = explicit_single_bindings(frozen, library_id=library_id)
     identity = {
         k: binding[k]
         for k in (
@@ -317,6 +355,8 @@ def multi_source_row(parent, children, members, groups, *, library_id, selected=
             and data.get("md5") == member["expected_pdf_md5"],
             "Multi source identity drift",
         )
+        enclosure = child.get("links", {}).get("enclosure", {})
+        pdf_identity = {"byte_size": enclosure.get("length"), "md5": data["md5"]}
         if selected is not None:
             # Use the existing exact PDF metadata checks without pretending that
             # the complete parent has only one PDF.
@@ -324,7 +364,7 @@ def multi_source_row(parent, children, members, groups, *, library_id, selected=
 
             from millefeuille.domain.paper_intake import _selected_pdf_identity
 
-            _selected_pdf_identity(
+            pdf_identity = _selected_pdf_identity(
                 {"item": parent, "attachment": child}, SimpleNamespace()
             )
         identities.append(
@@ -333,7 +373,7 @@ def multi_source_row(parent, children, members, groups, *, library_id, selected=
                 "expected_item_version": parent["version"],
                 "expected_attachment_version": child["version"],
                 "expected_pdf_md5": data["md5"],
-                "expected_pdf_size": data.get("fileSize"),
+                "expected_pdf_size": pdf_identity["byte_size"],
                 "reading_group": member["reading_group"],
             }
         )
@@ -344,6 +384,8 @@ def multi_source_row(parent, children, members, groups, *, library_id, selected=
         "Multi reading-group drift",
     )
     return {
+        "selection_mode": "explicit-scope",
+        "source_kind": "multi",
         "kind": "multi-pdf",
         "item_key": parent["key"],
         "library_type": "user",
@@ -356,6 +398,92 @@ def multi_source_row(parent, children, members, groups, *, library_id, selected=
         "qualification": "complete-transcript"
         if selected is not None
         else "historical-needs-refresh",
+    }
+
+
+def bindings_for_row(row, library_id):
+    """Expose checked tag-free bindings; multi never acquires a fake singleton ID."""
+    require(
+        row.get("selection_mode") == "explicit-scope" and "tag" not in row,
+        "Tag-free explicit row required",
+    )
+    if row.get("source_kind") == "single":
+        require(row.get("kind") == "single-pdf", "Wrong singleton source kind")
+        result = explicit_single_bindings(row["selected"], library_id=library_id)
+        require(
+            all(row.get(k) == v for k, v in result.items()),
+            "Explicit singleton binding drift",
+        )
+        identity = {
+            k: result[k]
+            for k in (
+                "attachment_key",
+                "expected_attachment_key",
+                "expected_item_version",
+                "expected_attachment_version",
+                "expected_pdf_size",
+                "expected_pdf_md5",
+            )
+        }
+        require(row.get("identity") == identity, "Singleton identity drift")
+        return result
+    require(
+        row.get("source_kind") == "multi" and row.get("kind") == "multi-pdf",
+        "Unknown explicit source kind",
+    )
+    require(
+        row.get("qualification") == "complete-transcript" and row.get("selected"),
+        "Multi-source transcript needs fresh qualification",
+    )
+    selected = row["selected"]
+    rebuilt = multi_source_row(
+        selected["item"],
+        json.loads(selected["children_raw_utf8"]),
+        row["members"],
+        row["reading_groups"],
+        library_id=library_id,
+        selected=selected,
+    )
+    require(rebuilt == row, "Explicit multi-source binding drift")
+    return {
+        "selection_mode": "explicit-scope",
+        "source_kind": "multi",
+        "item_key": row["item_key"],
+        "library_type": "user",
+        "library_id": library_id,
+        "expected_item_version": row["parent"]["version"],
+        "max_items": 1,
+        "members": copy.deepcopy(row["members"]),
+        "reading_groups": copy.deepcopy(row["reading_groups"]),
+    }
+
+
+def _accounting(value, candidates, skipped):
+    return {
+        "matched": len(value["parents"]),
+        "observed_matching": len(value["parents"]),
+        "query_total": None,
+        "selected": len(candidates),
+        "skipped": len(skipped),
+        "unprocessed": len(value["parents"]) - len(candidates) - len(skipped),
+        "single_source": sum(r["source_kind"] == "single" for r in candidates),
+        "multi_source": sum(r["source_kind"] == "multi" for r in candidates),
+        "source_pdfs": sum(len(p["attachments"]) for p in value["parents"]),
+        "reading_groups": len(value["reading_groups"]),
+    }
+
+
+def _prior_accounting(value):
+    return {
+        "preserve_no_replay_claims": copy.deepcopy(
+            value.get("preserve_no_replay_item_keys", [])
+        ),
+        "preserve_science_claims": copy.deepcopy(
+            value.get("preserve_science_item_keys", [])
+        ),
+        "outcome_reference_count": len(value.get("prior_outcome_refs", [])),
+        "qualified_outcomes": 0,
+        "qualification": "requires-native-prior-adoption",
     }
 
 
@@ -459,6 +587,7 @@ async def refresh_explicit_scope(scope, retained, library, *, reader=None):
     return seal(
         {
             "schema": SNAPSHOT_SCHEMA,
+            "selection_mode": "explicit-scope",
             "scope": copy.deepcopy(scope),
             "library_type": "user",
             "library_id": library,
@@ -466,6 +595,8 @@ async def refresh_explicit_scope(scope, retained, library, *, reader=None):
             "retained_scope": copy.deepcopy(retained),
             "candidates": candidates,
             "skipped": skipped,
+            "counts": _accounting(value, candidates, skipped),
+            "prior_accounting": _prior_accounting(value),
             "complete": not skipped,
             "provider_calls": 0,
             "write_calls": 0,
@@ -480,6 +611,7 @@ def validate_explicit_selection(snapshot):
     checked(snapshot, "selection_sha256")
     require(
         snapshot["schema"] == SNAPSHOT_SCHEMA
+        and snapshot["selection_mode"] == "explicit-scope"
         and snapshot["execution_authority"] == "none",
         "Wrong selection kind",
     )
@@ -492,6 +624,7 @@ def validate_explicit_selection(snapshot):
     expected = {p["item_key"]: p for p in value["parents"]}
     seen = []
     for row in snapshot["candidates"]:
+        bindings_for_row(row, value["library_id"])
         key = row["item_key"]
         require(key in expected, "Unselected candidate")
         spec = expected[key]
@@ -506,7 +639,6 @@ def validate_explicit_selection(snapshot):
                 selected["attachment"],
                 library_id=value["library_id"],
                 selected=selected,
-                tag=row["tag"],
             )
             rebuilt["reading_groups"] = groups
             require(
@@ -535,5 +667,14 @@ def validate_explicit_selection(snapshot):
     )
     require(
         snapshot["complete"] == (not snapshot["skipped"]), "False complete selection"
+    )
+    require(
+        snapshot["counts"]
+        == _accounting(value, snapshot["candidates"], snapshot["skipped"]),
+        "Explicit selection counts drift",
+    )
+    require(
+        snapshot["prior_accounting"] == _prior_accounting(value),
+        "Prior claims are not verified acceptance",
     )
     return copy.deepcopy(snapshot)
