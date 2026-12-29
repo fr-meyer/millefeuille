@@ -1,6 +1,6 @@
 # Millefeuille
 
-![Version](https://img.shields.io/badge/package_version-0.5.0-blue.svg)
+![Version](https://img.shields.io/badge/package_version-0.6.0-blue.svg)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/fr-meyer/millefeuille?utm_source=oss&utm_medium=github&utm_campaign=fr-meyer%2Fmillefeuille&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
@@ -1406,7 +1406,7 @@ and `provider_calls: 0`. Omit `--json` for a concise human summary. No content
 generation, publication, recovery, approval or provider calls are performed.
 See [operator guidance](specs/millefeuille-pipeline/multi-source-run-package.md).
 
-Package metadata is 0.5.0, not a new release claim. CI has no release mutation job.
+The package version is 0.6.0. CI verifies distributions without publishing them.
 Promotion, tags, assets, package publication and activation remain separately
 approved: see [release policy](specs/millefeuille-pipeline/release-version-policy.md).
 
