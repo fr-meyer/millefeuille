@@ -945,8 +945,13 @@ When 'page_by_page' is selected (legacy):
     for debugging.
     """
 
+    scientific_summary: bool = False
+    """The legacy pipeline has no native summary delegate."""
+
     def __post_init__(self) -> None:
         """Validate processing configuration parameters."""
+        if self.scientific_summary:
+            raise ConfigError("Use the native CLI for scientific summaries")
         allowed_extraction_modes = {"all_at_once", "page_by_page"}
         if self.extraction_mode not in allowed_extraction_modes:
             raise ConfigError(
