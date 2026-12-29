@@ -12,6 +12,7 @@ classification lifecycle for research-paper attachments discovered from Zotero.
 
 - [Choosing a Command Surface](#choosing-a-command-surface)
 - [Quick Start](#quick-start)
+- [Native Notion tables](#native-notion-tables)
 - [Installation](#installation)
 - [Platform Support](#platform-support)
 - [Runtime Prerequisites](#runtime-prerequisites)
@@ -113,6 +114,45 @@ Use this five-step staging-tag pattern to validate configuration on a small subs
 
 This pattern applies to selection-retagging, OCR, download, and the OpenKB handoff export.
 
+## Native Notion tables
+
+Use `millefeuille notion-table` to export **one reviewed, rectangular table**
+for the Notion Markdown connector. The command runs offline and leaves ordinary
+Zotero note conversion and fenced CSV output unchanged. It does not upload the
+table, fetch a page or use provider credentials.
+
+Start with a UTF-8 CSV. Keep one header row and a unique key in the first column
+of each data row. Each field is a single line of text. Empty measurements,
+leading zeros and decimal places are preserved. Header labels must be unique
+and nonempty. Remove repeated headers and review the data against the PDF.
+
+```sh
+millefeuille notion-table prepare table.csv --pdf source.pdf --name "Yield" --pages 5 --part 2:1:4 --part 3:1:2 --out reviewed.json
+millefeuille notion-table render reviewed.json --pdf source.pdf --out request.md > receipt.json
+millefeuille notion-table verify reviewed.json request.md first.md second.md --pdf source.pdf --receipt receipt.json
+```
+
+1. Set `--pages` to the PDF's page count. Repeat `--part PAGE:FIRST_ROW:COUNT`
+   for consecutive pages. Pages start at 1. A page's header is physical row 0,
+   so data starts at row 1 or later. The example places four data rows on
+   page 2 and two on page 3. Inspect the generated JSON, or supply an equivalent
+   reviewed JSON with all cell values stored as strings.
+2. Render to a new file and save the printed JSON receipt. It binds the PDF
+   bytes, page and row assignments, cell values and request. Use a new receipt
+   filename when redirecting stdout. The CLI checks the PDF signature and hash.
+   It relies on the reviewer for transcription, page numbers and row positions.
+3. After placing the request in Notion through the Markdown connector, save
+   two separate reads as UTF-8 with LF line endings. Include only the source
+   legend through the closing `</table>` tag, with no extra newline. Verification
+   checks that the reads agree byte for byte and match every cell, both header
+   flags, column widths and the legend. Supply `--receipt` to check the original
+   render bindings too. The CLI cannot establish when a saved read was taken.
+
+The exporter accepts 2–100 rows and columns including headers, 2,000 UTF-16
+units per cell or legend, and at most 500,000 bytes of markup. It rejects
+merged cells in readback, surrounding whitespace, control characters and active
+markup. Output files require a local filesystem with hard-link support.
+
 ## Installation
 
 ### Install the package
@@ -158,6 +198,10 @@ capabilities documented above; conda does not provision or authenticate them.
 The supported CI matrix is CPython 3.11, 3.12, and 3.13 on current Ubuntu and
 Windows GitHub-hosted runners. Portable commands, contract validation, legacy
 single-run retrieval, and secure local reads run on both operating systems.
+
+CI runs on pushes and pull requests to `main`. For a pull request from a branch
+in this repository to `dev`, include `[run ci]` in the PR description before
+opening, reopening or pushing a commit to run the same read-only test matrix.
 
 Some write paths intentionally require filesystem guarantees that Windows does
 not expose through Python's POSIX descriptor APIs:
