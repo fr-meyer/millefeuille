@@ -135,7 +135,29 @@ class ReleasePublicationSafetyTests(unittest.TestCase):
     def test_no_other_workflow_can_mutate_release(self):
         self.assertEqual(
             sorted(p.name for p in (ROOT / ".github/workflows").iterdir()),
-            ["ci.yml"],
+            ["ci.yml", "pullfrog.yml"],
+        )
+        # Preserve the existing main-only PR 184 pilot byte for byte.
+        path = ".github/workflows/pullfrog.yml"
+        self.assertEqual(
+            hashlib.sha256((ROOT / path).read_bytes()).hexdigest(),
+            "e341a33cf0ac20bbab29518da737ca9518d70cb2f1bdfc52fc604169386e0940",
+        )
+        pilot = metadata(path)
+        self.assertEqual(set(pilot["on"]), {"workflow_dispatch"})
+        self.assertEqual(
+            pilot["permissions"],
+            {
+                "contents": "read",
+                "pull-requests": "read",
+                "issues": "read",
+                "id-token": "write",
+            },
+        )
+        self.assertEqual(set(pilot["jobs"]), {"pullfrog"})
+        self.assertNotIn("permissions", pilot["jobs"]["pullfrog"])
+        self.assertIn(
+            "github.ref == 'refs/heads/main'", pilot["jobs"]["pullfrog"]["if"]
         )
 
     def test_actor_and_dependent_approvals_remain_explicit(self):

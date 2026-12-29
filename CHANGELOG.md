@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v0.6.0 (2026-12-29)
+
+### Research workflow
+
+- Prepare a Notion table from reviewed CSV values, render the request, and compare two saved readbacks with the source PDF and page assignments. The exporter is offline and leaves the Notion write to the caller.
+- Process multi-PDF source sets with explicit scope, ordered provenance, and recovery checks. Oversized PDF pages can use lossless OCR tiles.
+- Restore the packaged CLI's disabled scientific summary default and convert Markdown tables to fenced CSV without the optional URL linkifier.
+
+### Compatibility and operations
+
+- Python 3.11 or later is required. The legacy Hydra interface remains available. The offline table commands do not require provider keys.
+- Review source assignments before publication. Live OCR, Zotero writes and OpenKB handoff must be configured and authorized separately. Installing the package does not start a campaign or migrate prior runs.
+- The release covers changes merged through [#188](https://github.com/fr-meyer/millefeuille/pull/188). The separate summary-note safeguards proposed in [#187](https://github.com/fr-meyer/millefeuille/pull/187) are outside this release.
+
 ## v0.5.0 (2026-09-07)
 
 ### Bug Fixes
