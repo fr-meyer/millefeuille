@@ -52,6 +52,22 @@ tag compatibility, the legacy PageIndex API/SDK versus lifecycle MCP-only
 boundary, the release-based deprecation timetable, and safe rollback rules. It
 does not remove the working legacy path or grant approval for live operations.
 
+### Scientific summaries and note history
+
+The legacy Hydra command leaves `processing.scientific_summary` off. Setting
+it to `true` stops the command before it opens a credential scope. To inspect
+the native processing options without starting a run, use
+`millefeuille process --help`. Native PDF transfers have a 30-minute total
+deadline, including the storage redirect. Metadata requests keep their
+one-minute deadline.
+
+Before creating a summary note, the standalone and parallel writers check
+the parent item's visible child notes for a Millefeuille identity marker or
+the `millefeuille-summary` tag. They also stop if local dispatch or result
+records survive without the original write intent. If a write stops, keep
+the local records and compare them with the notes in Zotero before taking
+further action. Concurrent writes or delayed updates may still need review.
+
 ## Quick Start
 
 Complete the [Installation](#installation) and [Runtime Prerequisites](#runtime-prerequisites) steps first, then follow this workflow:
