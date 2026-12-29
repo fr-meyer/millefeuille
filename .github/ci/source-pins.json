@@ -10,7 +10,7 @@
     ".github/ci/validate.py": "3f4bad8533631443f94986d9a5d9987be77229132a2cb9e1fc0f12a1c0f1b29f"
   },
   "ci_overlays": {
-    ".github/workflows/ci.yml": "c9638b468fa4a60fcacae155437f6de2e83c0daee4006979cae1290a3fdf8af9",
+    ".github/workflows/ci.yml": "57bbf4f3a59521e82268459df1e5d02315ca367e07d1483b5e09be082d0a73db",
     "docs/native-auth.md": "62ebce594b18eff9909b6f67ae2b9e260a9d53663de8fa3bcafe7614b3f49b89",
     "docs/native-stopped-recovery.md": "031a93426219ffa4f45b3731351e7fc880d5c9e1e52f823e01e2d16de99b240e",
     "millefeuille/_vendor/qualified_gcp_sm.py": "2f1350ef5eb81f6f83b70e443c997f9d401c0b8cb15ab77540453ee0349aa5de",
@@ -82,12 +82,12 @@
     "millefeuille/domain/tag_selection.py": "1488412d23b9a412fd7f9c30469529b2f537eefff94c8de5fd7699ebbfd21707",
     "millefeuille/utils/progress.py": "4f5cae21f00ba7d7da7a36e646081a79b8aa2261f0fe9ee574a475237ec65f12",
     "pyproject.toml": "2cfe91185028ade4277490731f001b6c28b253d88517e20e4667b7e1b6469bbf",
-    "tests/test_cross_platform_ci.py": "5856f28e0fecd09dd31ea02eeb30f048eaa2343feba02fa453cc0964525ab255",
-    "tests/test_release_publication_safety.py": "421555fb933b3e8d839d1c36b4aa9c6bca49a21ca9759f7babe9a16b07a872af"
+    "tests/test_cross_platform_ci.py": "3d026bf2c022c2542cadd20a731f46ca17c5b68b5458261c63cb1321fd3840fd",
+    "tests/test_release_publication_safety.py": "1f925afab09e61e07b13fa7f6686831452547a6c7c6b8b69ed36b591e81263e9"
   },
   "files": {
     ".gitattributes": "06fbceb84182f41b4e227a525d27c97ee3d4302d1504bf7d5c238bb77273eb8b",
-    ".github/workflows/ci.yml": "c9638b468fa4a60fcacae155437f6de2e83c0daee4006979cae1290a3fdf8af9",
+    ".github/workflows/ci.yml": "57bbf4f3a59521e82268459df1e5d02315ca367e07d1483b5e09be082d0a73db",
     ".gitignore": "6f160c6f74fdedfb5430d920523e47f85d5f5f3773a70e0ad9142e43061ab532",
     ".speculoos/README.md": "2a80323737d60bf52230ec015ea10d720be5ed7a72bab72dec1ad94d1a0bf7db",
     ".speculoos/actors.json": "1f0cda05c0bb8cda51a5633da41bb94ce5712d453599378b23b8160607f64c67",
@@ -181,7 +181,7 @@
     "CHANGELOG.md": "5273edcfda5accbafbeaa4e2dd16336000e616d5ef6a2767f5e63d990398f5a9",
     "LICENSE": "c809c827c753ac5c9a0ecdb4b117751777d4aa470d2d21a59298ca17f1055728",
     "MANIFEST.in": "621cd9614b1eab5387cd25f66502678709ab88448cdacb67f1fdf16db9473ad7",
-    "README.md": "5e305ce15be26fbdce7b180142e96699e7e1291fc8af0337a19aa157e294d6b4",
+    "README.md": "c9d22b58a54812d0aacb460658f9af7b4d55f61d1ee3cbc1b707eca0d66e76c3",
     "docs/astra-xhigh-migration.md": "850ce3862b6f60beff9200e7b0067b1a174f5bedb177ccd186be28a418dcd0a9",
     "docs/classification-live-operator.md": "990b7839aadd4c2746ed6e34a23cf84f9cd37b0b6a1c466011c8d6c40ced4ab2",
     "docs/clean-start.md": "5c99d0b035ca29de5efda83c1dd46d5e840950407e8c3822ce22c66a400b55a4",
@@ -797,7 +797,7 @@
     "tests/metadata_fixtures.py": "71a67b193a23b8b14e11977bb0cb9830f5a4a1c391a4ed131470c3b96de10ccb",
     "tests/platform_capabilities.py": "57581d583904147f3233f0f96fa63cf28cd46e2fefe5c93d46fbad98150a2bc1",
     "tests/test_cli_import_boundaries.py": "eb26dbbbf03e926a892b43ad80cc280a433cfdf7a98b53a50c0ba5dd3da8ea2e",
-    "tests/test_cross_platform_ci.py": "5856f28e0fecd09dd31ea02eeb30f048eaa2343feba02fa453cc0964525ab255",
+    "tests/test_cross_platform_ci.py": "3d026bf2c022c2542cadd20a731f46ca17c5b68b5458261c63cb1321fd3840fd",
     "tests/test_evidence_answer.py": "b2b9f0ffde26c0dc4e0728fe7840adac4a00bd231c7938f98f31394edf1e5485",
     "tests/test_evidence_answer_layout.py": "6e572b9b4e96a0ff29fed6c50b8626e220d460c0b998b07216e6ee2662fbed48",
     "tests/test_evidence_source_adapter.py": "ea4db4c80a2c8931d2fe60bebf21eb28395f788a5e853cac29827ed33f53923c",
@@ -943,7 +943,7 @@
     "tests/test_outcome_tag_removal.py": "ceaa319d4c81d992289cccf1c86d67e60508ab5c01355af59e13509b46b201e5",
     "tests/test_persistence_guards.py": "7b0546b404551934df48de18a5c3f69b5dd50a19a66c1a5834d2b526a9e04518",
     "tests/test_platform_security_boundaries.py": "307ce643e2a9cda95c686e8592151b2b2dbeef04906befca3ac09c64e1d16d30",
-    "tests/test_release_publication_safety.py": "421555fb933b3e8d839d1c36b4aa9c6bca49a21ca9759f7babe9a16b07a872af",
+    "tests/test_release_publication_safety.py": "1f925afab09e61e07b13fa7f6686831452547a6c7c6b8b69ed36b591e81263e9",
     "tests/test_remaining_resource_inverses.py": "bea86a66bab7f1e36dda65b9dca85040cddde36c3dfdd3b9d589fe6c8e879ddd",
     "tests/test_remaining_source_adapters.py": "fa126acee7aadbe0aa781bd091d046692d1a34da2cc018d46608a647ba9355e5",
     "tests/test_s04_repair.py": "9977b2316c76c8ee2bbfa01da9b4c3dbce12fe7f88e471e21dfd902c0fb61ba1",

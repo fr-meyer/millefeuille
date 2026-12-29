@@ -199,6 +199,10 @@ The supported CI matrix is CPython 3.11, 3.12, and 3.13 on current Ubuntu and
 Windows GitHub-hosted runners. Portable commands, contract validation, legacy
 single-run retrieval, and secure local reads run on both operating systems.
 
+CI runs on pushes and pull requests to `main`. For a pull request from a branch
+in this repository to `dev`, include `[run ci]` in the PR description before
+opening, reopening or pushing a commit to run the same read-only test matrix.
+
 Some write paths intentionally require filesystem guarantees that Windows does
 not expose through Python's POSIX descriptor APIs:
 

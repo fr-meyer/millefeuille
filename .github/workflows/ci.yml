@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
 
 permissions:
   contents: read
@@ -15,6 +15,10 @@ concurrency:
 
 jobs:
   test:
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' ||
+      (github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.body, '[run ci]'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -66,6 +70,10 @@ jobs:
           path: .ci-output/tests.json
 
   optimized:
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' ||
+      (github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.body, '[run ci]'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -96,6 +104,10 @@ jobs:
           path: .ci-output/tests.json
 
   distributions:
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' ||
+      (github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.body, '[run ci]'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

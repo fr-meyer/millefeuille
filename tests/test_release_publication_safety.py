@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Exact reviewed workflow bytes replace the old three-command-only contract.
 # Any workflow change still needs explicit source review and a pin update.
 APPROVED_WORKFLOW_SHA256 = (
-    "a0d3d3a746b5063f768c16253e812be0d941666cfcd90aae0e2a18184a16085b"
+    "57bbf4f3a59521e82268459df1e5d02315ca367e07d1483b5e09be082d0a73db"
 )
 
 
@@ -24,7 +24,11 @@ def metadata(path):
 class ReleasePublicationSafetyTests(unittest.TestCase):
     def assert_read_only_cloud_workflow(self, workflow):
         self.assertEqual(
-            set(workflow["on"]), {"push", "pull_request", "workflow_dispatch"}
+            workflow["on"],
+            {
+                "push": {"branches": ["main"]},
+                "pull_request": {"branches": ["main", "dev"]},
+            },
         )
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(set(workflow["jobs"]), {"test", "optimized", "distributions"})
@@ -35,6 +39,13 @@ class ReleasePublicationSafetyTests(unittest.TestCase):
             "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
         }
         for job in workflow["jobs"].values():
+            self.assertEqual(
+                job.get("if"),
+                "github.event_name == 'push' || github.base_ref == 'main' || "
+                "(github.base_ref == 'dev' && "
+                "github.event.pull_request.head.repo.full_name == github.repository && "
+                "contains(github.event.pull_request.body, '[run ci]'))",
+            )
             self.assertNotIn("permissions", job)
             self.assertNotIn("environment", job)
             self.assertNotIn("env", job)
@@ -88,6 +99,10 @@ class ReleasePublicationSafetyTests(unittest.TestCase):
         original = metadata(".github/workflows/ci.yml")
         changes = [
             lambda w: w.update(permissions={"contents": "write"}),
+            lambda w: w["on"]["push"]["branches"].append("dev"),
+            lambda w: w["on"].update(workflow_dispatch={}),
+            lambda w: w["jobs"]["optimized"].pop("if"),
+            lambda w: w["jobs"]["distributions"].update({"if": "always()"}),
             lambda w: w["on"].update(pull_request_target={}),
             lambda w: w["jobs"].update(release={}),
             lambda w: w["jobs"]["test"].update(permissions={"contents": "write"}),

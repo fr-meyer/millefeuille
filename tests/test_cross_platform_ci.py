@@ -28,7 +28,7 @@ class CrossPlatformCIContractTests(unittest.TestCase):
         triggers = workflow["on"]
         self.assertEqual(set(triggers), {"push", "pull_request"})
         self.assertEqual(triggers["push"]["branches"], ["main"])
-        self.assertEqual(triggers["pull_request"]["branches"], ["main"])
+        self.assertEqual(triggers["pull_request"]["branches"], ["main", "dev"])
         matrix = workflow["jobs"]["test"]["strategy"]["matrix"]
         self.assertEqual(matrix["os"], ["ubuntu-latest", "windows-latest"])
         self.assertEqual(matrix["python-version"], ["3.11", "3.12", "3.13"])
