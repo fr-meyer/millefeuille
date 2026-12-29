@@ -12,7 +12,7 @@ import html
 from pathlib import Path
 from typing import Any
 
-from millefeuille.clients.direct_generation import validate_response
+from millefeuille.clients.direct_generation import canonical, digest, validate_response
 from millefeuille.domain import standalone_writeback as n
 from millefeuille.domain.multi_pdf_intake import (
     MAX_EVIDENCE_BYTES,
@@ -32,6 +32,12 @@ from millefeuille.domain.multi_pdf_intake import (
 SCIENCE_SCHEMA = "millefeuille-native-multi-pdf-science/v1"
 SEAL_SCHEMA = "millefeuille-native-multi-pdf-science-seal/v1"
 REFERENCE_SCHEMA = "millefeuille-native-multi-pdf-science-reference/v1"
+
+
+def _valid_request_id(request: Mapping[str, Any]) -> bool:
+    """Use the same prefixed digest as summary and revision request producers."""
+    identity = {key: value for key, value in request.items() if key != "request_id"}
+    return request.get("request_id") == digest(canonical(identity))
 
 
 def _group_analysis(scope: MultiPDFScope, group: str) -> Path:
@@ -55,8 +61,7 @@ def _verify_group(scope: MultiPDFScope, reading: Mapping[str, Any]) -> dict[str,
         "group dispatch custody absent",
     )
     _need(
-        request["request_id"]
-        == n.digest({k: v for k, v in request.items() if k != "request_id"}),
+        _valid_request_id(request),
         "scientific request ID drift",
     )
     transport = response.get("transport_evidence", {})
@@ -256,8 +261,7 @@ def _corrected_projection(run: Path, revision: int) -> dict[str, Any]:
     validate_response(request, response)
     require_gpt_route(run, request, response)
     _need(
-        request["request_id"]
-        == n.digest({k: v for k, v in request.items() if k != "request_id"})
+        _valid_request_id(request)
         and request["task"] == "summary"
         and request["auth_class"] == "subscription_oauth"
         and response.get("transport_evidence", {}).get("kind")

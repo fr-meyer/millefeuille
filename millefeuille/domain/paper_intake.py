@@ -72,6 +72,12 @@ def _safe_path(path):
     return path
 
 
+def _download_timeouts(*, pdf: bool) -> tuple[int, int | httpx.Timeout]:
+    if pdf:
+        return 1800, httpx.Timeout(connect=60, read=300, write=300, pool=60)
+    return 60, 20
+
+
 async def _get(url, secret, *, cap, pdf=False, response_metadata=None):
     # Caller constructs API URLs; credentials never cross a storage redirect.
     headers = {"Accept-Encoding": "identity", "Zotero-API-Version": "3"}
@@ -79,12 +85,14 @@ async def _get(url, secret, *, cap, pdf=False, response_metadata=None):
         headers["Zotero-API-Key"] = secret
     if response_metadata is not None:
         headers.update({"Cache-Control": "no-cache, no-store", "Pragma": "no-cache"})
-    async with asyncio.timeout(60):
+    # Share one total budget across admission, storage redirect and body reads.
+    total_timeout, request_timeout = _download_timeouts(pdf=pdf)
+    async with asyncio.timeout(total_timeout):
         async with httpx.AsyncClient(
             trust_env=False,
             follow_redirects=False,
             transport=httpx.AsyncHTTPTransport(retries=0, trust_env=False),
-            timeout=20,
+            timeout=request_timeout,
         ) as client:
             for hop in range(2):
                 from millefeuille.domain.batch_execution import (

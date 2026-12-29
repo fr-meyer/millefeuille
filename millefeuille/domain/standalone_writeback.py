@@ -28,6 +28,10 @@ class WritebackError(ValueError):
     """Messages are deliberately not included in CLI output."""
 
 
+class PriorSummaryNoteError(WritebackError):
+    """A previous summary requires reconciliation before another POST."""
+
+
 def require(condition):
     if not condition:
         raise WritebackError("Standalone writeback precondition failed")
@@ -377,6 +381,48 @@ async def inventory(client, base, key):
     return values
 
 
+def require_new_note_target(children):
+    """A new run can change the digest while an earlier POST is still visible."""
+    require(type(children) is list)
+    for child in children:
+        data = child["data"]
+        if data["itemType"] != "note":
+            continue
+        require(type(data["note"]) is str and type(data["tags"]) is list)
+        if "Millefeuille writeback identity:" in data["note"] or any(
+            tag["tag"] == "millefeuille-summary" for tag in data["tags"]
+        ):
+            raise PriorSummaryNoteError
+
+
+def _journal_entry_present(path):
+    try:
+        safe_path(path).lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def checked_note_history(journal, binding):
+    """A missing intent with surviving dispatch or outcome files is ambiguous."""
+    if _journal_entry_present(journal):
+        old = load(journal)
+        require(
+            type(old) is dict
+            and old.get("schema") == "millefeuille-standalone-note-journal/v1"
+            and old.get("status") == "mutation-intent"
+            and old.get("binding") == binding
+        )
+        return old
+    for path in (
+        journal.with_name(journal.name + ".admission"),
+        journal.with_name("standalone-writeback-NOTE-ack.json"),
+        journal.with_name("standalone-writeback-NOTE-result.json"),
+    ):
+        require(not _journal_entry_present(path))
+    return None
+
+
 def verify_note(note, context):
     item_identity(note, note["key"], context["library"])
     require(KEY.fullmatch(note["key"]))
@@ -394,9 +440,8 @@ async def execute(context, live):
     c = context
     journal = c["paper"] / "standalone-writeback-NOTE.json"
     result_path = c["paper"] / "standalone-writeback-NOTE-result.json"
-    old = load(journal) if journal.exists() else None
+    old = checked_note_history(journal, c["binding"])
     if old:
-        require(old["binding"] == c["binding"])
         if not result_path.exists():
             return {"status": "needs-review", "note_key": None}
         previous = load(result_path)
@@ -455,6 +500,7 @@ async def execute(context, live):
             )
             return {"status": "already-written-verified", "note_key": note_key}
         require(parent["data"] == c["original"]["data"] and not matches)
+        require_new_note_target(children)
         require(
             any(
                 v["key"] == attachment["key"] and v["data"] == attachment["data"]

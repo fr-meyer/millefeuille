@@ -59,11 +59,12 @@ incompatible CLI change and must not occur earlier than a separately approved
 
 ## Actor-safe release boundary
 
-The automatic semantic-release mutation job is removed. Push, pull_request and
-workflow_dispatch run only six Linux/Windows x Python 3.11/3.12/3.13 read-only
-test cells. Retained pyproject semantic-release configuration is historical
-tooling configuration, not authority to run version/tag/release mutations.
-A manually dispatched bot workflow is not a replacement release path.
+The development branch CI workflow runs only on pushes to `main` and pull
+requests targeting `main`. The six Linux and Windows test cells cover Python
+3.11, 3.12 and 3.13. Linux jobs also check optimized execution, distributions
+and installed packages. The workflow has read-only repository permissions
+and no manual trigger or release job. The retained semantic-release settings
+in pyproject.toml do not authorize version, tag or release changes.
 
 The declared release owner in .speculoos/actors.json is human_web. After the
 dependent final-main approval, the owner signs into GitHub personally, opens

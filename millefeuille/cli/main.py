@@ -1132,6 +1132,8 @@ def main(cfg: DictConfig) -> None:
     exit_code = 3
     credential_scopes = ExitStack()
     try:
+        if cfg.processing.scientific_summary:
+            raise ConfigError("Use the native CLI for scientific summaries")
         credential_scopes.enter_context(native_batch_credential_scope(cfg))
         app_cfg = build_app_config(cfg)
 

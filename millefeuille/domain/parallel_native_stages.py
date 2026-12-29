@@ -655,6 +655,7 @@ class ExactItemWriter:
             intent["status"] == "mutation-intent" and intent["binding"] == c["binding"]
         )
         n.require(intent["payload"] == payload and intent["approval"] == c["entry"])
+        n.require_new_note_target(intent["children_before"])
         from millefeuille.domain.pipeline_receipts import admission_records
 
         records = admission_records(intent_path)
@@ -824,9 +825,8 @@ async def note_post_native(render_reference, review_reference, directory):
     live = True
     journal = c["paper"] / "standalone-writeback-NOTE.json"
     result_path = c["paper"] / "standalone-writeback-NOTE-result.json"
-    old = load(journal) if journal.exists() else None
+    old = n.checked_note_history(journal, c["binding"])
     if old:
-        require(old["binding"] == c["binding"])
         if not result_path.exists():
             return {"status": "needs-review", "note_key": None}
         previous = load(result_path)
@@ -890,6 +890,7 @@ async def note_post_native(render_reference, review_reference, directory):
             )
             return {"status": "already-written-verified", "note_key": note_key}
         require(parent["data"] == c["original"]["data"] and not matches)
+        n.require_new_note_target(children)
         require(
             any(
                 v["key"] == attachment["key"] and v["data"] == attachment["data"]

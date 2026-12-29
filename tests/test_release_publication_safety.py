@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Exact reviewed workflow bytes replace the old three-command-only contract.
 # Any workflow change still needs explicit source review and a pin update.
 APPROVED_WORKFLOW_SHA256 = (
-    "a0d3d3a746b5063f768c16253e812be0d941666cfcd90aae0e2a18184a16085b"
+    "c9638b468fa4a60fcacae155437f6de2e83c0daee4006979cae1290a3fdf8af9"
 )
 
 
@@ -24,7 +24,11 @@ def metadata(path):
 class ReleasePublicationSafetyTests(unittest.TestCase):
     def assert_read_only_cloud_workflow(self, workflow):
         self.assertEqual(
-            set(workflow["on"]), {"push", "pull_request", "workflow_dispatch"}
+            workflow["on"],
+            {
+                "push": {"branches": ["main"]},
+                "pull_request": {"branches": ["main"]},
+            },
         )
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(set(workflow["jobs"]), {"test", "optimized", "distributions"})
@@ -89,6 +93,9 @@ class ReleasePublicationSafetyTests(unittest.TestCase):
         changes = [
             lambda w: w.update(permissions={"contents": "write"}),
             lambda w: w["on"].update(pull_request_target={}),
+            lambda w: w["on"].update(workflow_dispatch={}),
+            lambda w: w["on"]["push"]["branches"].append("dev"),
+            lambda w: w["on"]["pull_request"]["branches"].append("dev"),
             lambda w: w["jobs"].update(release={}),
             lambda w: w["jobs"]["test"].update(permissions={"contents": "write"}),
             lambda w: w["jobs"]["test"].update(environment="production"),
