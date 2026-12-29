@@ -1,6 +1,6 @@
 # Millefeuille
 
-![Version](https://img.shields.io/badge/version-0.4.0-blue.svg)
+![Version](https://img.shields.io/badge/package_version-0.6.0-blue.svg)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/fr-meyer/millefeuille?utm_source=oss&utm_medium=github&utm_campaign=fr-meyer%2Fmillefeuille&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
@@ -12,6 +12,7 @@ classification lifecycle for research-paper attachments discovered from Zotero.
 
 - [Choosing a Command Surface](#choosing-a-command-surface)
 - [Quick Start](#quick-start)
+- [Native Notion tables](#native-notion-tables)
 - [Installation](#installation)
 - [Platform Support](#platform-support)
 - [Runtime Prerequisites](#runtime-prerequisites)
@@ -28,6 +29,16 @@ classification lifecycle for research-paper attachments discovered from Zotero.
 - [Contributing](#contributing)
 
 ## Choosing a Command Surface
+
+`millefeuille classification-operator` provides a distinct exact-scope Astra
+classification call and separately approved proposal/evidence publication. See
+[the classification operator contract](docs/classification-live-operator.md).
+It neither borrows summary/card authority nor enables live Zotero writes.
+
+The installed `millefeuille live-operator` provides explicit summary/card
+planning, no-auth scope preflight, and separately approved execution/publication.
+See [the bounded operator recipe](docs/live-operator.md). It does not enable
+live classification or Zotero writeback, and does not alter offline stage gates.
 
 Millefeuille currently preserves two command surfaces. Root-level Hydra
 overrides such as `millefeuille ocr.enabled=true` run the original monolithic
@@ -103,19 +114,71 @@ Use this five-step staging-tag pattern to validate configuration on a small subs
 
 This pattern applies to selection-retagging, OCR, download, and the OpenKB handoff export.
 
+## Native Notion tables
+
+Use `millefeuille notion-table` to export **one reviewed, rectangular table**
+for the Notion Markdown connector. The command runs offline and leaves ordinary
+Zotero note conversion and fenced CSV output unchanged. It does not upload the
+table, fetch a page or use provider credentials.
+
+Start with a UTF-8 CSV. Keep one header row and a unique key in the first column
+of each data row. Each field is a single line of text. Empty measurements,
+leading zeros and decimal places are preserved. Header labels must be unique
+and nonempty. Remove repeated headers and review the data against the PDF.
+
+```sh
+millefeuille notion-table prepare table.csv --pdf source.pdf --name "Yield" --pages 5 --part 2:1:4 --part 3:1:2 --out reviewed.json
+millefeuille notion-table render reviewed.json --pdf source.pdf --out request.md > receipt.json
+millefeuille notion-table verify reviewed.json request.md first.md second.md --pdf source.pdf --receipt receipt.json
+```
+
+1. Set `--pages` to the PDF's page count. Repeat `--part PAGE:FIRST_ROW:COUNT`
+   for consecutive pages. Pages start at 1. A page's header is physical row 0,
+   so data starts at row 1 or later. The example places four data rows on
+   page 2 and two on page 3. Inspect the generated JSON, or supply an equivalent
+   reviewed JSON with all cell values stored as strings.
+2. Render to a new file and save the printed JSON receipt. It binds the PDF
+   bytes, page and row assignments, cell values and request. Use a new receipt
+   filename when redirecting stdout. The CLI checks the PDF signature and hash.
+   It relies on the reviewer for transcription, page numbers and row positions.
+3. After placing the request in Notion through the Markdown connector, save
+   two separate reads as UTF-8 with LF line endings. Include only the source
+   legend through the closing `</table>` tag, with no extra newline. Verification
+   checks that the reads agree byte for byte and match every cell, both header
+   flags, column widths and the legend. Supply `--receipt` to check the original
+   render bindings too. The CLI cannot establish when a saved read was taken.
+
+The exporter accepts 2–100 rows and columns including headers, 2,000 UTF-16
+units per cell or legend, and at most 500,000 bytes of markup. It rejects
+merged cells in readback, surrounding whitespace, control characters and active
+markup. Output files require a local filesystem with hard-link support.
+
 ## Installation
 
 ### Install the package
 
 ```bash
-pip install .        # standard install
-pip install -e .     # editable / development install
+pip install '.[native]'       # native process/batch, including PDF decoding
+pip install -e '.[native]'    # editable native / development install
+# pip install .              # portable/legacy commands only, not native processing
 ```
 
-After installation, `millefeuille` is available on `PATH` and can be verified from any directory:
+Native processing additionally requires **Linux x86-64**, Python 3.11+, Node.js
+and an installed OpenClaw exposing its supported public completion SDK. The
+wheel does not install Node/OpenClaw or authenticate an account. Configure the
+installed package location and ordinary ChatGPT OAuth as described in
+[Native installation](docs/native-installation.md). There is no GPT API-key or
+HTTP fallback, auth-store copy, or external runtime launcher.
+
+After installation, verify the actual installed dependencies and public SDK from
+any directory, without authentication refresh or model calls:
 ```bash
 millefeuille --help
+python -m millefeuille.domain.native_sdk_bridge --preflight
 ```
+
+The preflight checks installation readiness only, not OAuth validity, native
+kernel isolation on a real PDF, or successful paper processing.
 
 ### Optional: conda environment
 
@@ -123,16 +186,22 @@ If you prefer using conda for dependency isolation:
 ```bash
 conda env create -f environment.yml
 conda activate millefeuille
-pip install .
+pip install '.[native]'
 ```
 
-The `environment.yml` file includes all required dependencies: Python 3.11+, Hydra Core, PyZotero, Mistral AI SDK, PageIndex SDK, and markdown processing libraries.
+The `environment.yml` file supplies the base Python environment. Native mode
+still requires the `native` extra, Node/OpenClaw and the supported Linux
+capabilities documented above; conda does not provision or authenticate them.
 
 ## Platform Support
 
 The supported CI matrix is CPython 3.11, 3.12, and 3.13 on current Ubuntu and
 Windows GitHub-hosted runners. Portable commands, contract validation, legacy
 single-run retrieval, and secure local reads run on both operating systems.
+
+CI runs on pushes and pull requests to `main`. For a pull request from a branch
+in this repository to `dev`, include `[run ci]` in the PR description before
+opening, reopening or pushing a commit to run the same read-only test matrix.
 
 Some write paths intentionally require filesystem guarantees that Windows does
 not expose through Python's POSIX descriptor APIs:
@@ -143,6 +212,10 @@ not expose through Python's POSIX descriptor APIs:
 | Legacy single-run retrieval | Supported | Supported |
 | Atomic retrieval-batch publication | Supported and fully tested | Fails closed before publication |
 | Exclusive no-follow model-provenance output | Supported and fully tested | Fails closed before output creation |
+| Metadata/acceptance transactions and artifact/offline-stage persistence | Supported where required POSIX primitives are available | Unsupported; refuses before effects |
+| Pinned-root evidence reads and reviewed-summary handoffs | Supported and fully tested | Fails closed before source-pack I/O |
+| OCR operation ledgers and owned HTTP worker | POSIX locks/no-follow primitives required | Fails closed before ledger I/O, credentials or worker launch |
+| Kernel-isolated native PDF decoding | Linux x86-64 adapter | Explicit unsupported-platform refusal before input read |
 
 Capability-marked tests for POSIX locks, descriptor-relative mutation checks,
 and atomic no-replace publication still run in every Ubuntu matrix job. Windows
@@ -150,6 +223,21 @@ jobs skip only those unsupported success/race scenarios and instead exercise
 the corresponding fail-closed contracts. macOS is not yet part of the supported
 CI matrix; its atomic filesystem semantics must be validated before support is
 declared.
+
+Unsupported capability scenarios are reported as skips, never feature passes.
+Windows executes the corresponding refusal tests; a green matrix would not
+claim Windows support for pinned-root evidence, OCR ledgers, or native decoding.
+Portable secure-file reads and legacy retrieval retain their existing guarded
+Windows path; no POSIX safety check is relaxed to substitute that path for
+pinned-root or mutation operations.
+
+## Native ordinary batches
+
+The packaged `millefeuille batch` command includes local `plan`/`status`,
+exclusive policy preparation, sequential ordinary processing, and explicit new-attempt
+retry/unstarted continuation. It reuses `process --live --writeback`, not a private
+CLI or historical provider route. Old effect graphs remain read-only, never
+silently upgraded. See [the batch contract and migration boundary](docs/native-batch.md).
 
 ## Runtime Prerequisites
 
@@ -356,7 +444,7 @@ These commands stay offline and preview-only in the current contract slice:
   required provenance fields while proving that no credential lookup or
   provider call occurred. The
   `research-default` page, section, and full-paper summary stages select
-  `openai/gpt-5.6-sol` with `reasoning_effort: xhigh` and `fast_mode: off`.
+  `openai/gpt-6-astra` with `reasoning_effort: xhigh` and `fast_mode: off`.
   `models --provenance --plan-file <json> --execution-evidence <json>`
   requires that plan to match the canonical bundled profile, validates exact
   post-execution evidence against it, and materializes a strict
@@ -814,8 +902,31 @@ verified. `selected_route=native` requires native extraction evidence,
 marks `route` passed and exposes the selected fulltext ref without calling
 providers or writing OpenKB/index lanes.
 
-Once the route sidecar exists, the dry-run path can stage structure fixture
-evidence:
+Selected Markdown can first be converted into conservative provider-free
+structure evidence without touching source packs:
+
+```bash
+millefeuille structure-prepare \
+  --route-evidence /path/to/route-selection-evidence.jsonl \
+  --output-dir /path/to/local-structure-preparation \
+  --json
+```
+
+The research model preview identifies structure as the local
+`local-markdown-headings-v0.1` builder with no model or authentication.
+See [component model boundaries](specs/millefeuille-pipeline/component-model-boundaries.md)
+for the separate OpenKB, PageIndex and ChatIndex generation routes.
+
+`structure-prepare` detects explicit `# Page N` markers, Markdown headings,
+tables, figures, and numbered references. It emits structure JSON, an outline,
+and fixture-compatible evidence with source locators and coverage warnings.
+The command preflights the whole batch, rejects drift on replay, and records
+zero provider calls, source-pack writes, and Zotero writes in `summary.json`.
+It does not claim semantic sections when the selected Markdown exposes none.
+Repeat `--route-evidence` to prepare several route records in one batch.
+
+Once the route sidecar exists, the dry-run path can stage that structure
+fixture evidence:
 
 ```bash
 millefeuille --artifact-root source-pack \
@@ -827,9 +938,35 @@ millefeuille --artifact-root source-pack \
 
 Structure fixture evidence writes `structure/structure.json` plus optional
 `structure/outline.md` only after the source-pack manifest, selected route, and
-selected fulltext are verified. The dry-run artifact index then marks
+selected fulltext are verified. Evidence prepared by `structure-prepare`
+retains the `local-markdown-headings-v0.1` backend and
+`selected-markdown` coverage source. The dry-run artifact index then marks
 `structure` passed and exposes the structure refs without calling model
 providers or writing OpenKB/index lanes.
+
+Selected Markdown and local structure evidence can then be bound to the
+configured summary model plans without a provider call:
+
+```bash
+millefeuille summarize-prepare \
+  --route-evidence /path/to/route-selection-evidence.jsonl \
+  --structure-evidence /path/to/structure-evidence.jsonl \
+  --output-dir /path/to/summary-preparation \
+  --profile research-default \
+  --json
+```
+
+`summarize-prepare` joins the route and structure identities, verifies the
+structure payload, hashes the selected Markdown and structure bytes, and emits
+one input-bound preparation package per paper. Each package includes
+locator-only page, section, and full-paper work units so a later approved
+executor does not have to infer summary scope from prose. Per-paper and batch
+summaries expose exact work-unit counts for bounded execution planning without
+claiming that a work unit equals a provider call. The packages contain no paper
+text or section titles and perform no credential lookup, provider call, summary
+generation, source-pack write, or Zotero write. They remain explicitly not
+ready for live execution until an approved executor and provider authorization
+exist. Replay is idempotent and drift fails closed.
 
 Once the structure sidecar exists, the same dry-run path can stage
 hierarchical-summary fixture evidence:
@@ -851,6 +988,12 @@ manifest plus existing structure sidecar, then writes
 `summaries/texts/*.md` under the run directory. The artifact index marks
 `summarize` passed and exposes the summary bundle without calling model
 providers or writing OpenKB/index lanes.
+
+A separately published GPT summary can also be reused in a distinct paper-card
+run through a hash-verified metadata link. The derived view records both the
+consuming run and the original generation run, preserving original text and model
+provenance. Planning makes no provider call or write; saving the link keeps its
+operator approval gate. See [published summary reuse](specs/millefeuille-pipeline/published-summary-run-link.md).
 
 Once the summary bundle exists, the same dry-run path can stage paper-card
 fixture evidence:
@@ -916,9 +1059,11 @@ them requires trusted ownership, cooperative writers, or stronger immutable
 storage.
 
 The v0.2 card schema and runtime accept both `sha256:<hex>` and
-`sha256-aggregate:<hex>` identities. This slice does not make the single-source
-card/index fixture evidence resolvers multi-source aware: downstream
-materialization from v0.2 multi-PDF packs remains roadmap item MF-114.
+`sha256-aggregate:<hex>` identities. The card/index fixture evidence resolvers
+now accept a verified whole-pack v0.2 scope for multi-PDF packs; see
+[MF-114 whole-pack materialization](specs/millefeuille-pipeline/multi-source-materialization.md).
+Live multi-PDF upstream extraction, OCR, and summary generation still require
+separate acceptance.
 
 ### Command-Line Configuration
 
@@ -1224,3 +1369,63 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 Contributions are welcome! Please feel free to submit a Pull Request or open an Issue on GitHub.
 
 For major changes, please open an issue first to discuss what you would like to change.
+
+Verified duplicate dispositions are described in the
+[reviewed duplicate profile contract](specs/millefeuille-pipeline/duplicate-profile-review.md).
+
+### Classification model request boundary
+
+See [Classification model request boundary](specs/millefeuille-pipeline/classification-model-boundary.md) for accepted-run planning, reuse of published summaries, locked-taxonomy joins and strict transient output validation.
+
+The bundled `research-default.classify` preview matches the accepted-run GPT
+request: `openai/gpt-6-astra`, `xhigh`, subscription OAuth and no fallback.
+Planning and dispatch reject changed model, authentication or profile defaults
+before any provider call.
+
+Multi-PDF downstream card/index evidence is documented in
+[MF-114 whole-pack materialization](specs/millefeuille-pipeline/multi-source-materialization.md).
+
+Verified published summaries are available through
+[read-only retrieval](specs/millefeuille-pipeline/published-summary-retrieval.md),
+with original generation lineage and source integrity checks.
+
+Published GPT summary batches use retrieval manifest/result v0.2 with explicit
+published-run refs and complete pinned-root source/publication snapshots. Original
+summary identity, locators and lineage are retained; v0.1 inline batches remain
+compatible. See [published summary retrieval](specs/millefeuille-pipeline/published-summary-retrieval.md).
+
+### Offline run-package preview
+
+```sh
+millefeuille source-pack run-package-preview --source-pack-root /path/to/source-packs --item-key ITEM1234 --run-id saved-run --json
+```
+
+Verifies an existing multi-source native run and emits metadata only: planned
+files, input inventory and `preview_sha256`, with `status: planned`, `writes: 0`
+and `provider_calls: 0`. Omit `--json` for a concise human summary. No content
+generation, publication, recovery, approval or provider calls are performed.
+See [operator guidance](specs/millefeuille-pipeline/multi-source-run-package.md).
+
+The package version is 0.6.0. CI verifies distributions without publishing them.
+Promotion, tags, assets, package publication and activation remain separately
+approved: see [release policy](specs/millefeuille-pipeline/release-version-policy.md).
+
+### Read-only native fixture inspection
+
+With the optional `native` extra available, use the packaged entrypoint:
+
+```sh
+millefeuille inspect-native --pdf original.pdf --sha256 HEX --format json --trusted-original-fixture
+```
+
+Restricted to trusted original synthetic fixtures, not untrusted/production PDFs:
+no CPU/memory isolation exists. Caps: 1 MiB input, 32 pages, 1 MiB decoded UTF-8
+text; oversize content is refused, not truncated. Default stdout contains hashes,
+counts, tool/limitations and source-hash-qualified page routes, no source prose.
+`--include-text` explicitly authorizes full source plaintext disclosure to stdout
+(and caller captures/logs), within those limits. No files, credentials, provider
+requests or fallback are used. Empty pages are `needs-ocr`, never success.
+All observations remain `needs-review`. A reviewer may explicitly use observations
+to prepare existing native evidence inputs; no upstream stages are automatically
+fed or altered. Scanned/mixed OCR success remains OPEN_G2; layout fidelity remains
+unqualified. See [source limitations](specs/millefeuille-pipeline/supported-sources.md).

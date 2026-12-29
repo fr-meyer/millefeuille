@@ -13,7 +13,6 @@ import unittest
 
 from millefeuille.cli.stages import run_stage_cli
 from millefeuille.domain.acceptance import ACCEPTANCE_SUMMARY_REF
-from millefeuille.domain.artifact_writer import write_dry_run_artifacts
 from millefeuille.domain.classification import (
     CLASSIFICATION_PLAN_REF,
     WRITEBACK_PREVIEW_REF,
@@ -28,6 +27,8 @@ from millefeuille.domain.stage_runtime import (
 )
 from millefeuille.domain.summary_fixtures import SUMMARY_ARTIFACT_REF
 from millefeuille.domain.writeback import WRITEBACK_PLAN_REF
+from tests.metadata_fixtures import write_fixture_metadata
+from tests.platform_capabilities import requires_posix_batch_publication
 from tests.test_millefeuille_source_pack_writer import (
     _make_handoff_row,
     _make_item,
@@ -45,7 +46,7 @@ from tests.test_millefeuille_stage_cli import (
 def _prepare_external_run(tempdir: str) -> tuple[Path, Path, Path]:
     source_pack_root, canonical_run_dir = _prepare_source_pack_run(tempdir)
     artifact_root = Path(tempdir) / "artifacts"
-    write_dry_run_artifacts(
+    write_fixture_metadata(
         items=[_make_item()],
         handoff_rows=[_make_handoff_row()],
         config=ArtifactExportConfig(
@@ -73,10 +74,11 @@ def _run_locator_args(source_pack_root: Path, artifact_root: Path) -> list[str]:
 
 
 class TestMillefeuilleArtifactOverrides(unittest.TestCase):
+    @requires_posix_batch_publication
     def test_external_root_and_custom_manifest_route_run_scoped_writes(self):
         with tempfile.TemporaryDirectory() as tempdir:
-            source_pack_root, artifact_root, canonical_run_dir = (
-                _prepare_external_run(tempdir)
+            source_pack_root, artifact_root, canonical_run_dir = _prepare_external_run(
+                tempdir
             )
             evidence = _write_offline_stage_evidence(tempdir)
             setup_exit = run_stage_cli(
@@ -106,9 +108,7 @@ class TestMillefeuilleArtifactOverrides(unittest.TestCase):
             index_payload = json.loads(index_path.read_text(encoding="utf-8"))
             for stage_record in index_payload["stages"].values():
                 stage_record["manifest_ref"] = custom_manifest.name
-            index_payload["artifacts"]["stage_manifest"]["ref"] = (
-                custom_manifest.name
-            )
+            index_payload["artifacts"]["stage_manifest"]["ref"] = custom_manifest.name
             index_path.write_text(
                 json.dumps(index_payload, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
@@ -233,8 +233,8 @@ class TestMillefeuilleArtifactOverrides(unittest.TestCase):
 
     def test_root_layout_resolution_is_exact_and_unambiguous(self):
         with tempfile.TemporaryDirectory() as tempdir:
-            source_pack_root, artifact_root, canonical_run_dir = (
-                _prepare_external_run(tempdir)
+            source_pack_root, artifact_root, canonical_run_dir = _prepare_external_run(
+                tempdir
             )
             run_dir = artifact_root / PAPER_ID / RUN_ID
 
@@ -284,8 +284,8 @@ class TestMillefeuilleArtifactOverrides(unittest.TestCase):
 
     def test_traversal_cross_wiring_and_identity_drift_fail_closed(self):
         with tempfile.TemporaryDirectory() as tempdir:
-            source_pack_root, artifact_root, _canonical_run_dir = (
-                _prepare_external_run(tempdir)
+            source_pack_root, artifact_root, _canonical_run_dir = _prepare_external_run(
+                tempdir
             )
             run_dir = artifact_root / PAPER_ID / RUN_ID
 
@@ -378,9 +378,7 @@ class TestMillefeuilleArtifactOverrides(unittest.TestCase):
                 )
 
             first_stage["manifest_ref"] = "stage-manifest.json"
-            index_payload["artifacts"]["stage_manifest"]["ref"] = (
-                "other-manifest.json"
-            )
+            index_payload["artifacts"]["stage_manifest"]["ref"] = "other-manifest.json"
             index_path.write_text(
                 json.dumps(index_payload, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
@@ -396,9 +394,7 @@ class TestMillefeuilleArtifactOverrides(unittest.TestCase):
                     run_id=RUN_ID,
                 )
 
-            index_payload["artifacts"]["stage_manifest"]["ref"] = (
-                "stage-manifest.json"
-            )
+            index_payload["artifacts"]["stage_manifest"]["ref"] = "stage-manifest.json"
             index_payload["source_pack"]["ref"] = str(Path(tempdir) / "wrong-pack")
             index_path.write_text(
                 json.dumps(index_payload, indent=2, sort_keys=True) + "\n",
@@ -452,8 +448,8 @@ class TestMillefeuilleArtifactOverrides(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tempdir:
-            source_pack_root, artifact_root, _canonical_run_dir = (
-                _prepare_external_run(tempdir)
+            source_pack_root, artifact_root, _canonical_run_dir = _prepare_external_run(
+                tempdir
             )
             linked_root = Path(tempdir) / "linked-artifacts"
             try:

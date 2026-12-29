@@ -1,10 +1,20 @@
-"""Command-line interface components for the Millefeuille.
+"""Keep offline commands independent of the legacy client and configuration stack."""
 
-This package provides command implementations that handle the dry-run and
-processing workflows. Commands are called from the main entry point after
-configuration validation and client initialization.
-"""
+from typing import TYPE_CHECKING
 
-from .commands import dry_run_command, process_command
+if TYPE_CHECKING:
+    from .commands import dry_run_command, process_command
 
 __all__ = ["dry_run_command", "process_command"]
+
+
+def __getattr__(name: str):
+    if name in __all__:
+        from . import commands
+
+        return getattr(commands, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

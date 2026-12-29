@@ -19,6 +19,7 @@ from millefeuille.domain.route_fixtures import (
     ROUTE_MARKDOWN_REF,
     load_route_selection_sidecar,
 )
+from millefeuille.domain.secure_io import RootArtifactReader, read_text_no_follow
 from millefeuille.domain.source_packs import (
     load_source_pack_manifest,
     paper_id_for_zotero_item_key,
@@ -42,6 +43,8 @@ class StructureFixtureEvidence:
     schema_version: str = STRUCTURE_EVIDENCE_SCHEMA_VERSION
     outline_path: Path | None = None
     status: str = "ok"
+    structure_backend: str = "fixture-structure"
+    coverage_source: str = "fixture"
     locators: int | None = None
     sections: int = 0
     tables: int = 0
@@ -132,6 +135,14 @@ class StructureFixtureEvidence:
             schema_version=schema_version,
             outline_path=outline_path,
             status=_required_string(payload.get("status", "ok"), "status"),
+            structure_backend=_required_string(
+                payload.get("structure_backend", "fixture-structure"),
+                "structure_backend",
+            ),
+            coverage_source=_required_string(
+                payload.get("coverage_source", "fixture"),
+                "coverage_source",
+            ),
             locators=_optional_int(payload.get("locators"), "locators"),
             sections=_required_int(payload.get("sections", 0), "sections"),
             tables=_required_int(payload.get("tables", 0), "tables"),
@@ -179,14 +190,16 @@ class _PlannedStructureWrite:
 
 def load_structure_evidence_batch(
     path: str | Path,
+    *,
+    artifact_reader: RootArtifactReader | None = None,
 ) -> list[StructureFixtureEvidence]:
+    read_text = (
+        artifact_reader.read_text
+        if artifact_reader is not None
+        else read_text_no_follow
+    )
     evidence_path = Path(path)
-    try:
-        text = evidence_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise MillefeuilleContractError(
-            f"could not read structure evidence {evidence_path}: {exc}"
-        ) from exc
+    text = read_text(evidence_path, "structure evidence")
 
     if evidence_path.suffix == ".jsonl":
         records: list[StructureFixtureEvidence] = []
@@ -295,7 +308,7 @@ def _plan_structure(
         zotero_version=evidence.zotero_version,
     )
     record = StructureEvidenceRecord(
-        structure_backend="fixture-structure",
+        structure_backend=evidence.structure_backend,
         selected_route=evidence.selected_route,
         source_pack=f"source-packs/zotero/{source_pack_dir.name}",
         attachment_identity=identity,
@@ -308,7 +321,7 @@ def _plan_structure(
         coverage={
             "locators": locators,
             "pages": evidence.page_count,
-            "source": "fixture",
+            "source": evidence.coverage_source,
         },
         structure=structure_payload,
         outline_markdown_ref=(
@@ -617,6 +630,8 @@ def _normalize_sha256(value: str) -> str:
 
 def _normalize_source_hash(value: str) -> str:
     stripped = value.strip()
+    if re.fullmatch(r"sha256-aggregate:[0-9a-f]{64}", stripped):
+        return stripped
     if not stripped.startswith("sha256:"):
         raise MillefeuilleContractError("source_hash must use the sha256:<hex> form")
     _normalize_sha256(stripped)

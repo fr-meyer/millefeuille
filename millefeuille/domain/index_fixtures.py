@@ -31,6 +31,7 @@ from millefeuille.domain.card_index_contract import (
 from millefeuille.domain.card_index_contract import (
     validate_observed_card_index_state as _validate_observed_card_index_state,
 )
+from millefeuille.domain.local_structure import build_local_markdown_structure
 from millefeuille.domain.millefeuille import (
     PAPER_CARD_SCHEMA_V1,
     PAPER_CARD_SCHEMA_V2,
@@ -38,15 +39,34 @@ from millefeuille.domain.millefeuille import (
     PaperCardRecord,
     RetrievalIndexRecord,
 )
+from millefeuille.domain.multi_source_upstream import (
+    ROUTE_MULTI_SCHEMA,
+    STRUCTURE_MULTI_SCHEMA,
+    _split_pages,
+)
 from millefeuille.domain.route_fixtures import (
     ROUTE_EVIDENCE_REF,
     ROUTE_MARKDOWN_REF,
+    ROUTE_SELECTION_EVIDENCE_SCHEMA_VERSION,
     load_route_selection_sidecar,
 )
-from millefeuille.domain.secure_io import load_json_object_no_follow
+from millefeuille.domain.secure_io import (
+    load_json_object_no_follow,
+    read_bytes_no_follow,
+)
 from millefeuille.domain.source_packs import (
     load_source_pack_manifest,
     paper_id_for_zotero_item_key,
+)
+from millefeuille.domain.source_scope import (
+    MultiSourceScope,
+    resolve_multi_source_pack,
+    validate_whole_pack_evidence_fields,
+    verify_multi_source_pack,
+)
+from millefeuille.domain.structure_fixtures import (
+    STRUCTURE_EVIDENCE_REF,
+    load_structure_sidecar,
 )
 from millefeuille.domain.summary_fixtures import (
     SUMMARY_ARTIFACT_REF,
@@ -54,6 +74,7 @@ from millefeuille.domain.summary_fixtures import (
 )
 
 INDEX_FIXTURE_SCHEMA_VERSION = "millefeuille-index-fixture-evidence/v0.1"
+INDEX_FIXTURE_SCHEMA_VERSION_V2 = "millefeuille-index-fixture-evidence/v0.2"
 RETRIEVAL_INDEX_STATUS_SCHEMA_VERSION = "millefeuille-retrieval-index-status/v0.1"
 INDEX_STATUS_REF = Path("index/index-status.json")
 CARD_INDEX_TRANSACTION_ROOT_REF = Path("recovery/card-index")
@@ -63,24 +84,44 @@ CARD_INDEX_TRANSACTION_MAX_CARD_BYTES = 1024 * 1024
 @dataclass(frozen=True)
 class IndexFixtureEvidence:
     item_key: str
-    attachment_key: str
-    canonical_filename: str
+    attachment_key: str | None
+    canonical_filename: str | None
     index_status_path: Path
-    expected_sha256: str
+    expected_sha256: str | None
     source_type: str = "zotero"
     schema_version: str = INDEX_FIXTURE_SCHEMA_VERSION
     zotero_version: int | None = None
     paper_id: str | None = None
+    source_scope: MultiSourceScope | None = None
 
     def __post_init__(self) -> None:
         if self.source_type != "zotero":
             raise MillefeuilleContractError("source_type must be 'zotero'")
         object.__setattr__(self, "index_status_path", Path(self.index_status_path))
-        object.__setattr__(
-            self,
-            "expected_sha256",
-            _normalize_sha256(self.expected_sha256),
-        )
+        if self.schema_version == INDEX_FIXTURE_SCHEMA_VERSION_V2:
+            if not isinstance(self.source_scope, MultiSourceScope) or any(
+                value is not None
+                for value in (
+                    self.attachment_key,
+                    self.canonical_filename,
+                    self.expected_sha256,
+                    self.zotero_version,
+                )
+            ):
+                raise MillefeuilleContractError(
+                    "v0.2 evidence requires only whole-pack source_scope"
+                )
+        elif (
+            self.schema_version == INDEX_FIXTURE_SCHEMA_VERSION
+            and self.source_scope is None
+        ):
+            object.__setattr__(
+                self, "expected_sha256", _normalize_sha256(self.expected_sha256)
+            )
+        else:
+            raise MillefeuilleContractError(
+                "unsupported or mixed fixture evidence schema"
+            )
 
     @classmethod
     def from_dict(
@@ -95,6 +136,32 @@ class IndexFixtureEvidence:
             payload.get("schema_version", INDEX_FIXTURE_SCHEMA_VERSION),
             "schema_version",
         )
+        if schema_version == INDEX_FIXTURE_SCHEMA_VERSION_V2:
+            validate_whole_pack_evidence_fields(payload, {"index_status_path"})
+            return cls(
+                item_key=_required_string(payload.get("item_key"), "item_key"),
+                attachment_key=None,
+                canonical_filename=None,
+                expected_sha256=None,
+                index_status_path=(
+                    Path(base_dir)
+                    / _required_string(
+                        payload.get("index_status_path"), "index_status_path"
+                    )
+                    if base_dir is not None
+                    else Path(
+                        _required_string(
+                            payload.get("index_status_path"), "index_status_path"
+                        )
+                    )
+                ),
+                source_type=_required_string(
+                    payload.get("source_type", "zotero"), "source_type"
+                ),
+                paper_id=_optional_string(payload.get("paper_id"), "paper_id"),
+                schema_version=schema_version,
+                source_scope=MultiSourceScope.from_dict(payload["source_scope"]),
+            )
         if schema_version != INDEX_FIXTURE_SCHEMA_VERSION:
             raise MillefeuilleContractError(
                 f"unsupported index fixture evidence schema_version {schema_version!r}"
@@ -107,6 +174,8 @@ class IndexFixtureEvidence:
         )
         if not index_status_path.is_absolute() and base_dir is not None:
             index_status_path = Path(base_dir) / index_status_path
+        if "source_scope" in payload:
+            raise MillefeuilleContractError("v0.1 evidence cannot contain source_scope")
         return cls(
             item_key=_required_string(payload.get("item_key"), "item_key"),
             attachment_key=_required_string(
@@ -166,6 +235,8 @@ class _PlannedIndexWrite:
     original_card_payload: dict[str, Any]
     original_card_bytes: bytes
     refreshed_card_payload: dict[str, Any] | None
+    source_scope: MultiSourceScope | None = None
+    item_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -268,22 +339,53 @@ def _plan_index(
     *,
     artifact_run_dir: str | Path | None,
 ) -> _PlannedIndexWrite:
-    source_pack_dir, source_hash = _resolve_source_pack_dir(
-        source_pack_root=source_pack_root,
-        item_key=evidence.item_key,
-        attachment_key=evidence.attachment_key,
-        canonical_filename=evidence.canonical_filename,
-        expected_sha256=evidence.expected_sha256,
-        zotero_version=evidence.zotero_version,
-        paper_id=evidence.paper_id,
-    )
+    if evidence.source_scope is not None:
+        source_pack_dir, source_hash = resolve_multi_source_pack(
+            source_pack_root=source_pack_root,
+            item_key=evidence.item_key,
+            paper_id=evidence.paper_id,
+            scope=evidence.source_scope,
+        )
+    else:
+        source_pack_dir, source_hash = _resolve_source_pack_dir(
+            source_pack_root=source_pack_root,
+            item_key=evidence.item_key,
+            attachment_key=evidence.attachment_key,
+            canonical_filename=evidence.canonical_filename,
+            expected_sha256=evidence.expected_sha256,
+            zotero_version=evidence.zotero_version,
+            paper_id=evidence.paper_id,
+        )
     paper_id = source_pack_dir.name
     run_dir = (
         Path(artifact_run_dir)
         if artifact_run_dir is not None
         else source_pack_dir / "analyses" / "millefeuille" / run_id
     )
-    _validate_route_dependency(source_pack_dir=source_pack_dir, source_hash=source_hash)
+    if evidence.source_scope is not None:
+        route = load_json_object_no_follow(
+            source_pack_dir / ROUTE_EVIDENCE_REF,
+            "multi-source index route evidence",
+            max_bytes=4 * 1024 * 1024,
+        )
+        if route.get("schema_version") == ROUTE_SELECTION_EVIDENCE_SCHEMA_VERSION:
+            _validate_route_dependency(
+                source_pack_dir=source_pack_dir, source_hash=source_hash
+            )
+            structure = load_structure_sidecar(source_pack_dir / STRUCTURE_EVIDENCE_REF)
+            if structure["source_hash"] != source_hash:
+                raise MillefeuilleContractError("structure evidence source_hash drift")
+        else:
+            _validate_multi_source_index_dependencies(
+                source_pack_dir=source_pack_dir,
+                source_hash=source_hash,
+                item_key=evidence.item_key,
+                scope=evidence.source_scope,
+            )
+    else:
+        _validate_route_dependency(
+            source_pack_dir=source_pack_dir, source_hash=source_hash
+        )
     _validate_summary_dependency(
         run_dir=run_dir,
         paper_id=paper_id,
@@ -295,6 +397,13 @@ def _plan_index(
         run_id=run_id,
         source_hash=source_hash,
     )
+    if (
+        evidence.source_scope is not None
+        and card_artifact.payload["schema_version"] != PAPER_CARD_SCHEMA_V2
+    ):
+        raise MillefeuilleContractError(
+            "whole-pack evidence requires a v0.2 paper card"
+        )
     fixture_payload = load_retrieval_index_status(evidence.index_status_path)
     index_status_output_path = run_dir / INDEX_STATUS_REF
     expected_payload = _materialize_index_payload(
@@ -344,11 +453,20 @@ def _plan_index(
         original_card_payload=card_artifact.payload,
         original_card_bytes=card_artifact.raw_bytes,
         refreshed_card_payload=refreshed_card_payload,
+        source_scope=evidence.source_scope,
+        item_key=evidence.item_key,
     )
 
 
 def _apply_planned_index_write(plan: _PlannedIndexWrite) -> IndexFixtureWriteResult:
     with _exclusive_card_index_lock(plan.run_dir):
+        if plan.source_scope is not None:
+            verify_multi_source_pack(
+                plan.source_pack_dir,
+                item_key=plan.item_key,
+                paper_id=plan.paper_id,
+                scope=plan.source_scope,
+            )
         _require_unchanged_card(plan)
         status = _ensure_expected_index(plan)
         if plan.refreshed_card_payload is not None:
@@ -1305,6 +1423,146 @@ def _resolve_source_pack_dir(
     return source_pack_dir, source_hash
 
 
+def _validate_multi_source_index_dependencies(
+    *, source_pack_dir: Path, source_hash: str, item_key: str, scope: MultiSourceScope
+) -> None:
+    """Accept the verified upstream v0.2 sidecars without relaxing v0.1 readers."""
+    route = load_json_object_no_follow(
+        source_pack_dir / ROUTE_EVIDENCE_REF,
+        "multi-source index route evidence",
+        max_bytes=4 * 1024 * 1024,
+    )
+    structure = load_json_object_no_follow(
+        source_pack_dir / STRUCTURE_EVIDENCE_REF,
+        "multi-source index structure evidence",
+        max_bytes=4 * 1024 * 1024,
+    )
+    if (
+        route.get("schema_version") != ROUTE_MULTI_SCHEMA
+        or structure.get("schema_version") != STRUCTURE_MULTI_SCHEMA
+    ):
+        raise MillefeuilleContractError("multi-source index sidecar schema drift")
+    for record in (route, structure):
+        if (
+            record.get("paper_id") != source_pack_dir.name
+            or record.get("item_key") != item_key
+            or record.get("source_hash") != source_hash
+            or record.get("provider_calls") != 0
+            or MultiSourceScope.from_dict(record.get("source_scope")) != scope
+        ):
+            raise MillefeuilleContractError(
+                "multi-source index whole-pack identity drift"
+            )
+    page_count = route.get("page_count")
+    if (
+        type(page_count) is not int
+        or page_count < 1
+        or structure.get("page_count") != page_count
+        or route.get("selected_route") != "native"
+        or structure.get("selected_route") != "native"
+        or route.get("output_markdown_ref") != ROUTE_MARKDOWN_REF.as_posix()
+        or structure.get("source_markdown_ref") != ROUTE_MARKDOWN_REF.as_posix()
+        or structure.get("route_evidence_ref") != ROUTE_EVIDENCE_REF.as_posix()
+    ):
+        raise MillefeuilleContractError("multi-source index route/structure drift")
+    selected = read_bytes_no_follow(
+        source_pack_dir / ROUTE_MARKDOWN_REF,
+        "multi-source index selected text",
+        max_bytes=2 * 1024 * 1024,
+    )
+    if route.get("output_markdown_sha256") != hashlib.sha256(selected).hexdigest():
+        raise MillefeuilleContractError("multi-source index selected text hash drift")
+    page_map = route.get("page_map")
+    if not isinstance(page_map, list) or len(page_map) != page_count:
+        raise MillefeuilleContractError("multi-source index route page_map drift")
+    try:
+        selected_text = selected.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MillefeuilleContractError(
+            "multi-source index selected text must be UTF-8"
+        ) from exc
+    first_page = re.search(r"(?m)^## Page 1[ \t]*\r?$", selected_text)
+    if first_page is None:
+        raise MillefeuilleContractError("multi-source index selected pages drift")
+    selected_pages = _split_pages(
+        selected_text[first_page.start() :], expected_count=page_count
+    )
+    members = {member.attachment_key: member for member in scope.sources}
+    source_order = tuple(members)
+    local_page_counts = dict.fromkeys(members, 0)
+    active_key = None
+    sources_seen = 0
+    for global_page, row in enumerate(page_map, start=1):
+        if not isinstance(row, dict):
+            raise MillefeuilleContractError("multi-source index route page_map drift")
+        key = row.get("attachment_key")
+        member = members.get(key) if isinstance(key, str) else None
+        if member is None:
+            raise MillefeuilleContractError("multi-source index route attachment drift")
+        local_page_counts[key] += 1
+        if (
+            set(row)
+            != {
+                "global_locator",
+                "attachment_locator",
+                "attachment_key",
+                "source_ref",
+                "character_count",
+                "text_sha256",
+            }
+            or row["global_locator"] != f"p.{global_page}"
+            or row["attachment_locator"]
+            != f"attachment:{key}/p.{local_page_counts[key]}"
+            or row["source_ref"] != member.source_ref
+            or type(row["character_count"]) is not int
+            or row["character_count"] < 0
+            or not isinstance(row["text_sha256"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", row["text_sha256"]) is None
+        ):
+            raise MillefeuilleContractError("multi-source index route page_map drift")
+        page_text = selected_pages[global_page - 1]
+        if key != active_key:
+            if sources_seen >= len(source_order) or key != source_order[sources_seen]:
+                raise MillefeuilleContractError(
+                    "multi-source index route attachment order drift"
+                )
+            source_heading = re.match(
+                r"\A# Source: [^\r\n]+ \(" + re.escape(key) + r"\)\n\n",
+                page_text,
+            )
+            if source_heading is None:
+                raise MillefeuilleContractError(
+                    "multi-source index selected source marker drift"
+                )
+            page_text = page_text[source_heading.end() :].strip()
+            active_key = key
+            sources_seen += 1
+        if (
+            row["character_count"] != len(page_text)
+            or row["text_sha256"]
+            != hashlib.sha256(page_text.encode("utf-8")).hexdigest()
+        ):
+            raise MillefeuilleContractError(
+                "multi-source index route page content drift"
+            )
+    if (
+        any(count == 0 for count in local_page_counts.values())
+        or route.get("native_evidence_ref") != "extractions/native/evidence.json"
+    ):
+        raise MillefeuilleContractError("multi-source index route page_map drift")
+    rebuilt, _outline, counts, warnings = build_local_markdown_structure(
+        selected_text, expected_page_count=page_count
+    )
+    if (
+        counts["pages"] != page_count
+        or structure.get("structure") != rebuilt
+        or structure.get("counts") != counts
+        or structure.get("warnings") != warnings
+        or structure.get("outline_markdown_ref") != "structure/outline.md"
+    ):
+        raise MillefeuilleContractError("multi-source index structure page drift")
+
+
 def _validate_route_dependency(*, source_pack_dir: Path, source_hash: str) -> None:
     route_payload = load_route_selection_sidecar(source_pack_dir / ROUTE_EVIDENCE_REF)
     if route_payload["source_hash"] != source_hash:
@@ -1365,7 +1623,16 @@ def _validate_card_dependency(
 
 
 def _reject_duplicate_records(records: list[IndexFixtureEvidence]) -> None:
-    seen: set[tuple[str, str]] = set()
+    whole_items = {
+        record.item_key for record in records if record.source_scope is not None
+    }
+    if any(
+        sum(record.item_key == item for record in records) > 1 for item in whole_items
+    ):
+        raise MillefeuilleContractError(
+            "whole-pack evidence conflicts with another item record"
+        )
+    seen: set[tuple[str, str | None]] = set()
     for record in records:
         key = (record.item_key, record.attachment_key)
         if key in seen:

@@ -1,18 +1,5 @@
-"""Packaged CLI entry point for Millefeuille.
-
-This module mirrors the repo-root main.py but is designed for installed-package
-invocation via ``millefeuille`` (console_scripts) or
-``python -m millefeuille``.  Key differences from the repo-root copy:
-
-1. ``register_configs()`` is called at **module level** so that Hydra's
-   config store is populated before the ``@hydra.main`` decorator fires.
-2. When all operations are disabled the CLI prints a help/usage message and
-   exits cleanly (exit 0) instead of raising ``ConfigError``.
-3. Path-consuming modes (download, save-to-disk) reject the packaged
-   placeholder defaults and require an explicit override.
-"""
-
 from collections.abc import Mapping
+from contextlib import ExitStack
 import json
 import logging
 import os
@@ -36,9 +23,13 @@ from millefeuille.clients.exceptions import (
 )
 from millefeuille.clients.mistral_client import MistralClient
 from millefeuille.clients.ocr_client import OCRClient
-from millefeuille.clients.pageindex_client import PageIndexClient
-from millefeuille.clients.pageindex_tree_client import PageIndexTreeClient
 from millefeuille.clients.zotero_client import ZoteroClient
+from millefeuille.credentials import (
+    CredentialError,
+    credential_source,
+    credential_value,
+    native_batch_credential_scope,
+)
 from millefeuille.domain.config import (
     PACKAGED_PLACEHOLDER_DOWNLOAD_FOLDER,
     PACKAGED_PLACEHOLDER_LIBRARY_ID,
@@ -72,6 +63,21 @@ from millefeuille.domain.tree_processor import TreeStructureProcessor
 from millefeuille.utils.logging import setup_logging
 from millefeuille.utils.redaction import redact_message
 
+"""Packaged CLI entry point for Millefeuille.
+
+This module mirrors the repo-root main.py but is designed for installed-package
+invocation via ``millefeuille`` (console_scripts) or
+``python -m millefeuille``.  Key differences from the repo-root copy:
+
+1. ``register_configs()`` is called at **module level** so that Hydra's
+   config store is populated before the ``@hydra.main`` decorator fires.
+2. When all operations are disabled the CLI prints a help/usage message and
+   exits cleanly (exit 0) instead of raising ``ConfigError``.
+3. Path-consuming modes (download, save-to-disk) reject the packaged
+   placeholder defaults and require an explicit override.
+"""
+
+
 # ---------------------------------------------------------------------------
 # Populate Hydra's ConfigStore before the @hydra.main decorator is evaluated.
 # ---------------------------------------------------------------------------
@@ -104,7 +110,7 @@ def initialize_clients(
     zotero_client = ZoteroClient(cfg.credentials)
     logger.info("Zotero client initialized successfully")
 
-    if not cfg.ocr.enabled:
+    if cfg.processing.scientific_summary or not cfg.ocr.enabled:
         logger.info("OCR disabled — skipping OCR client initialization")
         return zotero_client, None
 
@@ -122,6 +128,9 @@ def initialize_clients(
             raise ConfigError(
                 "OCR config is not PageIndexOCRConfig for provider 'pageindex'"
             )
+        # Import the HTTP-backed implementation only for this enabled provider.
+        from millefeuille.clients.pageindex_client import PageIndexClient
+
         ocr_client = PageIndexClient(cfg.ocr)
     else:
         raise ConfigError(f"Unknown OCR provider: {provider}")
@@ -222,6 +231,7 @@ def validate_flags(cfg: AppConfig) -> None:
         and not cfg.ocr.enabled
         and not cfg.tag_adding.enabled
         and not cfg.selection_tagging.enabled
+        and not cfg.processing.scientific_summary
         and not standalone_export
     ):
         raise ConfigError(
@@ -429,7 +439,7 @@ def initialize_tree_processor(
         Optional TreeStructureProcessor instance. Returns None when tree
         structure extraction is disabled or tree credentials are missing.
     """
-    if not cfg.tree_structure.enabled:
+    if cfg.processing.scientific_summary or not cfg.tree_structure.enabled:
         logger.debug("Tree structure processing disabled")
         return None
 
@@ -482,6 +492,9 @@ def initialize_tree_processor(
         f"Initializing tree structure processor "
         f"(credentials from {credential_source})..."
     )
+
+    # Offline CLI imports must not initialize the provider HTTP dependency stack.
+    from millefeuille.clients.pageindex_tree_client import PageIndexTreeClient
 
     tree_client = PageIndexTreeClient(
         cfg.tree_structure,
@@ -700,8 +713,18 @@ def build_app_config(cfg: DictConfig) -> AppConfig:
                 )
 
     library_id = os.getenv("ZOTERO_LIBRARY_ID") or PACKAGED_PLACEHOLDER_LIBRARY_ID
-    read_key_env = os.getenv("ZOTERO_READ_KEY") or PACKAGED_PLACEHOLDER_READ_KEY
-    write_key_env = os.getenv("ZOTERO_WRITE_KEY")
+    read_key_env = (
+        (os.getenv("ZOTERO_READ_KEY") or PACKAGED_PLACEHOLDER_READ_KEY)
+        if credential_source() == "legacy-env"
+        else credential_value("ZOTERO_READ_KEY", stage="discovery")
+    )
+    write_key_env = (
+        os.getenv("ZOTERO_WRITE_KEY")
+        if credential_source() == "legacy-env"
+        else None
+        if credential_source() == "legacy-env"
+        else None
+    )
     if OmegaConf.is_missing(cfg, "credentials"):
         redact_logs = True
     else:
@@ -802,8 +825,60 @@ overrides; the packaged placeholder defaults are not accepted.
 
 
 def entrypoint() -> None:
-    """Dispatch read-only subcommands before falling back to Hydra."""
+    """Dispatch explicit subcommands before falling back to Hydra."""
     argv = sys.argv[1:]
+    if argv and argv[0] == "process":
+        from millefeuille.cli.standalone import run_process_cli
+
+        sys.exit(run_process_cli(argv[1:]))
+    standalone_commands = {
+        "clean-start": ("clean_start", "run_clean_start_cli"),
+        "final-classification": (
+            "final_classification",
+            "run_final_classification_cli",
+        ),
+        "standalone-retention": (
+            "standalone_retention",
+            "run_standalone_retention_cli",
+        ),
+        "paper-card": ("paper_cards", "run_paper_card_cli"),
+        "taxonomy-store": ("taxonomy_store", "run_taxonomy_store_cli"),
+        "decisions-classify": (
+            "decisions_classification",
+            "run_decisions_classification_cli",
+        ),
+    }
+    if argv and argv[0] in standalone_commands:
+        from importlib import import_module
+
+        module, function = standalone_commands[argv[0]]
+        sys.exit(
+            getattr(import_module("millefeuille.cli." + module), function)(argv[1:])
+        )
+    if argv and argv[0] == "standalone-writeback":
+        from millefeuille.cli.standalone_writeback import (
+            run_standalone_writeback_cli,
+        )
+
+        sys.exit(run_standalone_writeback_cli(argv[1:]))
+    if argv and argv[0] == "writeback-operator":
+        from millefeuille.cli.writeback_operator import run_writeback_operator_cli
+
+        sys.exit(run_writeback_operator_cli(argv[1:]))
+    if argv and argv[0] == "classification-operator":
+        from millefeuille.cli.classification_operator import (
+            run_classification_operator_cli,
+        )
+
+        sys.exit(run_classification_operator_cli(argv[1:]))
+    if argv and argv[0] == "live-operator":
+        from millefeuille.cli.live_operator import run_live_operator_cli
+
+        sys.exit(run_live_operator_cli(argv[1:]))
+    if argv and argv[0] == "inspect-native":
+        from millefeuille.cli.native_source import run_native_source_cli
+
+        sys.exit(run_native_source_cli(argv[1:]))
     if argv and argv[0] in {"artifacts", "status"}:
         sys.exit(run_artifact_cli(argv))
     if argv and argv[0] == "source-pack":
@@ -821,10 +896,13 @@ def entrypoint() -> None:
         "extract-ocr",
         "route",
         "structure",
+        "structure-prepare",
         "summarize",
+        "summarize-prepare",
         "card",
         "index",
         "acceptance",
+        "acceptance-preview",
         "classify",
         "writeback",
         "retrieve",
@@ -1052,7 +1130,9 @@ def main(cfg: DictConfig) -> None:
     logger = logging.getLogger(__name__)
 
     exit_code = 3
+    credential_scopes = ExitStack()
     try:
+        credential_scopes.enter_context(native_batch_credential_scope(cfg))
         app_cfg = build_app_config(cfg)
 
         # --- No-op help branch (replaces the ConfigError for all-disabled) ---
@@ -1061,6 +1141,7 @@ def main(cfg: DictConfig) -> None:
             and not app_cfg.ocr.enabled
             and not app_cfg.tag_adding.enabled
             and not app_cfg.selection_tagging.enabled
+            and not app_cfg.processing.scientific_summary
         )
         standalone_export = (
             app_cfg.export.openkb_handoff.enabled
@@ -1071,6 +1152,8 @@ def main(cfg: DictConfig) -> None:
             print(_HELP_TEXT)
             exit_code = 0
         else:
+            if credential_source() == "gcp-runtime":
+                raise CredentialError("CREDENTIAL_SCOPE_DENIED")
             # --- Fail-fast path enforcement for download mode ---
             _enforce_explicit_download_upload_folder(app_cfg)
 
@@ -1127,6 +1210,9 @@ def main(cfg: DictConfig) -> None:
                     app_cfg, logger, zotero_client, ocr_client, tree_processor
                 )
 
+    except CredentialError as e:
+        logger.error(e.code)
+        exit_code = 2
     except OpenKBHandoffValidationError as e:
         logger.error(f"OpenKB handoff validation failed: {redact_message(str(e))}")
         exit_code = 2
@@ -1139,6 +1225,9 @@ def main(cfg: DictConfig) -> None:
     except Exception as e:
         logger.error(f"Fatal error: {redact_message(str(e))}", exc_info=True)
         exit_code = 3
+
+    finally:
+        credential_scopes.close()
 
     sys.exit(exit_code)
 
