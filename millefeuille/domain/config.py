@@ -881,6 +881,9 @@ class ProcessingConfig:
     error handling, and optional features.
     """
 
+    scientific_summary: bool = field(default=False, init=False)
+    """The packaged CLI does not run the native scientific summary workflow."""
+
     dry_run: bool = False
     """Preview mode without actual processing. Useful for testing
     configuration."""

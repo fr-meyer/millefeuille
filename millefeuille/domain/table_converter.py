@@ -93,7 +93,8 @@ def convert_markdown_tables_to_csv(
         return markdown_content
 
     # Initialize MarkdownIt parser with GFM-like preset
-    md = MarkdownIt("gfm-like")
+    # Table detection needs no URL autolinking or optional linkify-it-py extra.
+    md = MarkdownIt("gfm-like", {"linkify": False})
     md.enable(["table"])
 
     try:
