@@ -54,6 +54,10 @@ def _observed_process(module, function, argv):
 
 
 def _dispatch(args):
+    if args and args[0] == "notion-table":
+        from millefeuille.cli.notion_table import main
+
+        return main(args[1:])
     if args and args[0] == "batch":
         from millefeuille.cli.batch import main
 
